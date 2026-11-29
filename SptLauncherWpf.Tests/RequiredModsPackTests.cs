@@ -226,7 +226,7 @@ public class RequiredModsPackTests
                 Kind = InstalledModKind.Client,
                 Path = @"C:\SPT\BepInEx\plugins\Wrong",
                 ForgeModId = 30,
-                VersionHint = "1.0.0"
+                VersionHint = "1.2.0"
             },
             new()
             {
@@ -384,6 +384,7 @@ public class RequiredModsPackTests
         Assert.Equal(RequiredModDiffStatus.Ok, diff.Items[0].Status);
         Assert.False(diff.NeedsSync);
         Assert.True(RequiredModsPackService.LooksLikePlaceholderVersion("1.0.0"));
+        Assert.True(RequiredModsPackService.LooksLikePlaceholderVersion("1.0.0.0"));
         Assert.True(RequiredModsPackService.DownloadErrorLooksGone(
             "This download isn't a supported .zip/.7z archive. Open the mod on Forge to install it manually."));
     }
@@ -699,6 +700,59 @@ public class RequiredModsPackTests
         Assert.Equal(3308, entry.ForgeModId);
         Assert.Equal("com.keepmealive.bodydrag", entry.Guid);
         Assert.True(entry.CanAutoInstall);
+    }
+
+    [Fact]
+    public void ProjectRefresh_mislabeled_as_epics_aio_is_rewritten()
+    {
+        var entry = new RequiredModEntry
+        {
+            Name = "Epic's All in One",
+            Slug = "epics-all-in-one",
+            Guid = "com.epicrangetime.aio",
+            ForgeModId = 1263,
+            Version = "5.0.4",
+            ClientFiles =
+            [
+                "BepinEx/plugins/ProjectRefresh/epic_aio_shaders.bundle",
+                "BepinEx/plugins/ProjectRefresh/ProjectRefresh.dll"
+            ]
+        };
+        Assert.True(RequiredModsPackService.TryFillKnownProjectRefresh(entry));
+        Assert.Equal(3456, entry.ForgeModId);
+        Assert.Equal("com.epicrangetime.projectrefresh", entry.Guid);
+        Assert.Equal("Project Refresh", entry.Name);
+        Assert.Equal("1.0.0", entry.Version);
+
+        var local = new InstalledModInfo
+        {
+            DisplayName = "Project Refresh",
+            Path = @"D:\SPT\BepInEx\plugins\ProjectRefresh",
+            Kind = InstalledModKind.Client,
+            IsEnabled = true,
+            IsDirectory = true,
+            VersionHint = "1.0.0",
+            ForgeModId = 3456,
+            ForgeGuid = "com.epicrangetime.projectrefresh"
+        };
+        Assert.True(RequiredModsPackService.IsLocalVersionSatisfied(entry, local));
+    }
+
+    [Fact]
+    public void Real_epics_aio_pack_is_not_rewritten_to_project_refresh()
+    {
+        var entry = new RequiredModEntry
+        {
+            Name = "Epic's All in One",
+            Slug = "epics-all-in-one",
+            Guid = "com.epicrangetime.aio",
+            ForgeModId = 1263,
+            Version = "5.0.4",
+            ClientFiles = ["BepInEx/plugins/EpicAIO/EpicAIO.dll"]
+        };
+        Assert.False(RequiredModsPackService.TryFillKnownProjectRefresh(entry));
+        Assert.Equal(1263, entry.ForgeModId);
+        Assert.Equal("com.epicrangetime.aio", entry.Guid);
     }
 
     [Fact]
@@ -1636,6 +1690,55 @@ public class RequiredModsPackTests
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    [Fact]
+    public void Kma_fika_does_not_belong_to_unrelated_plugin_folders()
+    {
+        var kma = new RequiredModEntry
+        {
+            Name = "K.M.A. - Fika",
+            Slug = "kma-fika",
+            Guid = "com.keepmealive.fika",
+            ForgeModId = 3269,
+            Version = "1.2.1",
+            ClientFiles =
+            [
+                "BepInEx/plugins/KeepMeAlive/KeepMeAlive.dll",
+                "BepInEx/plugins/KeepMeAlive/Localizations/en.json"
+            ]
+        };
+        Assert.True(RequiredModsPackService.PathBelongsToPackEntry(
+            @"D:\SPT\BepInEx\plugins\KeepMeAlive", kma));
+        Assert.True(RequiredModsPackService.PathBelongsToPackEntry(
+            @"D:\SPT\BepInEx\plugins\KeepMeAlive\KeepMeAlive.dll", kma));
+        Assert.False(RequiredModsPackService.PathBelongsToPackEntry(
+            @"D:\SPT\BepInEx\plugins\acidphantasm-botplacementsystem", kma));
+        Assert.False(RequiredModsPackService.PathBelongsToPackEntry(
+            @"D:\SPT\BepInEx\plugins\SAIN", kma));
+        Assert.False(RequiredModsPackService.PathBelongsToPackEntry(
+            @"D:\SPT\BepInEx\plugins\ProjectRefresh", kma));
+        Assert.False(RequiredModsPackService.PathBelongsToPackEntry(
+            @"D:\SPT\BepInEx\plugins\spt", kma));
+    }
+
+    [Fact]
+    public void FileVersion_10000_is_placeholder_and_does_not_need_sync()
+    {
+        Assert.True(RequiredModsPackService.LooksLikePlaceholderVersion("1.0.0.0"));
+        var entry = new RequiredModEntry
+        {
+            Name = "ABPS - Acid's Bot Placement System",
+            Version = "2.1.0"
+        };
+        var local = new InstalledModInfo
+        {
+            DisplayName = "ABPS",
+            Path = @"D:\SPT\BepInEx\plugins\acidphantasm-botplacementsystem",
+            Kind = InstalledModKind.Client,
+            VersionHint = "1.0.0.0"
+        };
+        Assert.True(RequiredModsPackService.IsLocalVersionSatisfied(entry, local));
     }
 
     [Fact]

@@ -374,6 +374,7 @@ namespace SptLauncherWpf.Services
         {
             TryFillKnownKeepMeAlive(entry);
             TryFillKnownKmaBodyDrag(entry);
+            TryFillKnownProjectRefresh(entry);
 
             if (entry.CanAutoInstall && !IsPrivateLanDownloadHost(entry.DownloadUrl))
             {
@@ -679,6 +680,60 @@ namespace SptLauncherWpf.Services
             }
 
             return true;
+        }
+
+        /// Project Refresh (Forge 3456) is a 3.5MB shader pack that ships
+        /// <c>epic_aio_shaders.bundle</c>. Host packs have been stamped as
+        /// Epic's All in One 1263 / 5.0.4, which makes Sync try a ~1.65GB zip.
+        /// </summary>
+        internal static bool TryFillKnownProjectRefresh(RequiredModEntry entry)
+        {
+            if (!LooksLikeStandaloneProjectRefresh(entry))
+            {
+                return false;
+            }
+
+            var guid = (entry.Guid ?? "").Trim();
+            var mislabeledAio = entry.ForgeModId == 1263
+                || guid.Equals("com.epicrangetime.aio", StringComparison.OrdinalIgnoreCase)
+                || InstalledModsService.NormalizeModKey(entry.Name).Contains("epicsallinone")
+                || InstalledModsService.NormalizeModKey(entry.Slug).Contains("epicsallinone");
+            var alreadyCorrect = entry.ForgeModId == 3456
+                && guid.Equals("com.epicrangetime.projectrefresh", StringComparison.OrdinalIgnoreCase);
+            if (alreadyCorrect && !mislabeledAio)
+            {
+                return false;
+            }
+
+            entry.Guid = "com.epicrangetime.projectrefresh";
+            entry.ForgeModId = 3456;
+            entry.Name = "Project Refresh";
+            if (string.IsNullOrWhiteSpace(entry.Slug)
+                || InstalledModsService.NormalizeModKey(entry.Slug).Contains("epicsallinone"))
+            {
+                entry.Slug = "project-refresh";
+            }
+
+            if (mislabeledAio)
+            {
+                entry.Version = "1.0.0";
+            }
+
+            return true;
+        }
+
+        internal static bool LooksLikeStandaloneProjectRefresh(RequiredModEntry entry)
+        {
+            if (entry.ClientFiles is { Count: > 0 } files)
+            {
+                return files.All(rel =>
+                    (rel ?? "").Replace('\\', '/').Contains("projectrefresh", StringComparison.OrdinalIgnoreCase));
+            }
+
+            var key = $"{entry.Guid} {entry.Slug} {entry.Name}".ToLowerInvariant();
+            return key.Contains("projectrefresh", StringComparison.Ordinal)
+                || key.Contains("project-refresh", StringComparison.Ordinal)
+                || key.Contains("project refresh", StringComparison.Ordinal);
         }
 
         /// <summary>
@@ -2302,14 +2357,13 @@ namespace SptLauncherWpf.Services
             var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             // Only stamp paths that clearly belong to this pack entry (slug/name/clientFiles).
-            // Matching by Forge id/guid alone retagged SAIN as WTT CommonLib when the pack
-            // GUID was wrongly com.fika.core.
+            // PathBelongsToPackEntry used to fall through to `true`, so K.M.A. Sync
+            // wrote KeepMeAlive markers onto every plugin folder.
             foreach (var local in clientMods)
             {
                 foreach (var path in local.AllPaths)
                 {
-                    if (PathStrictlyMatchesPackEntry(path, entry) ||
-                        PathBelongsToPackEntry(path, entry))
+                    if (PathStrictlyMatchesPackEntry(path, entry))
                     {
                         targets.Add(path);
                     }
@@ -2705,7 +2759,8 @@ namespace SptLauncherWpf.Services
             // look like WrongVersion forever, so every launcher open re-synced.
             if (string.IsNullOrWhiteSpace(requiredVersion) ||
                 LooksLikePlaceholderVersion(requiredVersion) ||
-                string.IsNullOrWhiteSpace(localVersion))
+                string.IsNullOrWhiteSpace(localVersion) ||
+                LooksLikePlaceholderVersion(localVersion))
             {
                 return true;
             }
@@ -3810,9 +3865,16 @@ namespace SptLauncherWpf.Services
                 .GroupBy(m => m.Path, StringComparer.OrdinalIgnoreCase)
                 .Select(g => g.First())
                 .ToList();
-            candidates = entry.ForgeModId is > 0
-                ? beforePathFilter.Where(m => PathBelongsToPackEntry(m.Path, entry)).ToList()
-                : beforePathFilter.Where(m => PathStrictlyMatchesPackEntry(m.Path, entry)).ToList();
+            // Keep guid/Forge-id hits even when the folder name is generic ("IdMod").
+            // Do not use PathBelongsToPackEntry here — its old generic `true`
+            // fallback made K.M.A. match every plugin folder.
+            candidates = beforePathFilter.Where(m =>
+                PathStrictlyMatchesPackEntry(m.Path, entry) ||
+                m.AllPaths.Any(p => PathStrictlyMatchesPackEntry(p, entry)) ||
+                (entry.ForgeModId is int fid && fid > 0 && m.ForgeModId == fid) ||
+                (!string.IsNullOrWhiteSpace(entry.Guid) &&
+                 string.Equals(m.ForgeGuid, entry.Guid, StringComparison.OrdinalIgnoreCase))
+            ).ToList();
 
             // FOV Fix zips as FOVFix.dll; pack slug is fontaines-fov-fix. Trust the
             // BepInPlugin GUID when the path filter would drop a real install.
@@ -4029,58 +4091,11 @@ namespace SptLauncherWpf.Services
 
         /// <summary>
         /// True when the install path is allowed to represent this pack entry.
-        /// Rejects known cross-tagging (Use Loose Loot DLL stamped as LootNET), but still
-        /// allows generic plugin folder names matched purely by Forge id/guid.
+        /// Same as <see cref="PathStrictlyMatchesPackEntry"/> — a generic `true`
+        /// fallback used to retag every plugin folder as K.M.A. - Fika.
         /// </summary>
-        internal static bool PathBelongsToPackEntry(string path, RequiredModEntry entry)
-        {
-            var leaf = PathMatchLeaf(path);
-            if (string.IsNullOrWhiteSpace(leaf))
-            {
-                return false;
-            }
-
-            var slugCompact = InstalledModsService.NormalizeModKey(entry.Slug);
-            var nameKey = InstalledModsService.NormalizeModKey(entry.Name);
-
-            if (!InstalledModsService.FolderAgreesWithDistinctiveTokens(leaf, entry.Name, entry.Slug) &&
-                !ClientFileLeafMatches(entry, leaf) &&
-                !GuidTokenAgrees(leaf, entry))
-            {
-                return false;
-            }
-
-            if (!string.IsNullOrWhiteSpace(slugCompact) && leaf.Contains(slugCompact))
-            {
-                return true;
-            }
-
-            if (!string.IsNullOrWhiteSpace(nameKey) && leaf.Contains(nameKey))
-            {
-                return true;
-            }
-
-            var entryIsLootNet = (!string.IsNullOrWhiteSpace(slugCompact) && slugCompact.Contains("lootnet"))
-                                 || (!string.IsNullOrWhiteSpace(nameKey) && nameKey.Contains("lootnet"));
-            var entryIsLooseLoot = (!string.IsNullOrWhiteSpace(slugCompact) && slugCompact.Contains("uselooseloot"))
-                                   || (!string.IsNullOrWhiteSpace(nameKey) && nameKey.Contains("uselooseloot"))
-                                   || (!string.IsNullOrWhiteSpace(nameKey) && nameKey.Contains("looseloot"));
-            var pathIsLooseLoot = leaf.Contains("uselooseloot") || leaf.Contains("gaylatea");
-            var pathIsLootNet = leaf.Contains("lootnet") && !pathIsLooseLoot;
-
-            if (entryIsLootNet && pathIsLooseLoot)
-            {
-                return false;
-            }
-
-            if (entryIsLooseLoot && pathIsLootNet)
-            {
-                return false;
-            }
-
-            // Generic path (GuidMod, etc.) — allow Forge id/guid matching.
-            return true;
-        }
+        internal static bool PathBelongsToPackEntry(string path, RequiredModEntry entry) =>
+            PathStrictlyMatchesPackEntry(path, entry);
 
         /// <summary>
         /// Hosted / no-Forge-id installs must only touch paths that clearly match the entry
@@ -4203,7 +4218,7 @@ namespace SptLauncherWpf.Services
                 n = n[..cut];
             }
 
-            return n is "1.0.0" or "1.0" or "0.1.0" or "0.0.1";
+            return n is "1.0.0" or "1.0.0.0" or "1.0" or "0.1.0" or "0.0.1";
         }
 
         private static int ParseVersionRank(string? version)

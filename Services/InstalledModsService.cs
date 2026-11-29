@@ -130,11 +130,7 @@ namespace SptLauncherWpf.Services
                         continue;
                     }
 
-                    var marker = ForgeModMarker.TryRead(dir, isDirectory: true);
-                    if (marker != null && !MarkerBelongsToInstall(marker, dir))
-                    {
-                        marker = null;
-                    }
+                    var marker = TryReadOwnedClientFolderMarker(dir);
 
                     // BepInEx still loads Foo.disabled\Bar.dll. Suffix inner DLLs
                     // so a folder rename actually unloads the plugin.
@@ -364,6 +360,47 @@ namespace SptLauncherWpf.Services
                 .Select(char.ToLowerInvariant)
                 .ToArray();
             return new string(chars);
+        }
+
+        /// <summary>
+        /// Folder <c>.forge-mod.json</c> is ignored when it belongs to another mod
+        /// (K.M.A. stamped onto ABPS). Prefer the plugin DLL sidecar in that case.
+        /// </summary>
+        internal static ForgeModMarker? TryReadOwnedClientFolderMarker(string dir)
+        {
+            var folder = ForgeModMarker.TryRead(dir, isDirectory: true);
+            if (folder != null && MarkerBelongsToInstall(folder, dir))
+            {
+                return folder;
+            }
+
+            try
+            {
+                if (!Directory.Exists(dir))
+                {
+                    return null;
+                }
+
+                foreach (var dll in Directory.GetFiles(dir, "*.dll"))
+                {
+                    if (IsForeignPluginDllInFolder(dir, dll))
+                    {
+                        continue;
+                    }
+
+                    var dllMarker = ForgeModMarker.TryRead(dll, isDirectory: false);
+                    if (dllMarker != null && MarkerBelongsToInstall(dllMarker, dir))
+                    {
+                        return dllMarker;
+                    }
+                }
+            }
+            catch
+            {
+                // ignore unreadable folders
+            }
+
+            return null;
         }
 
         internal static bool MarkerBelongsToInstall(ForgeModMarker marker, string installPath)
