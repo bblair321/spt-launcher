@@ -1119,6 +1119,40 @@ public class RequiredModsPackTests
     }
 
     [Fact]
+    public void Prune_bodydrag_does_not_delete_keepmealive_dll()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "spt-pack-kma-prune-" + Guid.NewGuid().ToString("N"));
+        var kmaDir = Path.Combine(root, "BepInEx", "plugins", "KeepMeAlive");
+        Directory.CreateDirectory(kmaDir);
+        var keepAlive = Path.Combine(kmaDir, "KeepMeAlive.dll");
+        var bodyDrag = Path.Combine(kmaDir, "KMABodyDrag.dll");
+        File.WriteAllText(keepAlive, "kma");
+        File.WriteAllText(bodyDrag, "drag");
+
+        try
+        {
+            var removed = RequiredModsPackService.PruneUnlistedPluginFiles(
+                root,
+                new RequiredModEntry
+                {
+                    Name = "KeepMeAlive BodyDrag",
+                    Slug = "kma-bodydrag",
+                    Guid = "com.keepmealive.bodydrag",
+                    ForgeModId = 3308,
+                    ClientFiles = ["BepInEx/plugins/KeepMeAlive/KMABodyDrag.dll"]
+                },
+                [bodyDrag]);
+            Assert.Equal(0, removed);
+            Assert.True(File.Exists(keepAlive));
+            Assert.True(File.Exists(bodyDrag));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void PruneUnlistedPluginFiles_deletes_old_dll_inside_mod_folder()
     {
         var root = Path.Combine(Path.GetTempPath(), "spt-pack-prune-" + Guid.NewGuid().ToString("N"));
@@ -1284,7 +1318,7 @@ public class RequiredModsPackTests
         {
             DisplayName = "KeepMeAlive",
             Kind = InstalledModKind.Client,
-            Path = @"D:\SPT\BepInEx\plugins\KeepMeAlive",
+            Path = @"C:\fake-spt\BepInEx\plugins\KeepMeAlive",
             IsDirectory = true,
             ForgeGuid = "com.keepmealive.fika",
             VersionHint = "1.1.0"
@@ -1303,6 +1337,17 @@ public class RequiredModsPackTests
             ClientFiles = ["BepInEx/plugins/KeepMeAlive/KMABodyDrag.dll"]
         };
         Assert.False(RequiredModsPackService.PathStrictlyMatchesPackEntry(kma.Path, nested));
+        var liveName = new RequiredModEntry
+        {
+            Name = "KeepMeAlive BodyDrag",
+            Slug = "kma-bodydrag",
+            Guid = "com.keepmealive.bodydrag",
+            ForgeModId = 3308,
+            Version = "1.2.1",
+            ClientFiles = ["BepInEx/plugins/KeepMeAlive/KMABodyDrag.dll"]
+        };
+        Assert.True(RequiredModsPackService.PathStrictlyMatchesPackEntry(
+            @"D:\SPT\BepInEx\plugins\KeepMeAlive\KMABodyDrag.dll", liveName));
         Assert.False(RequiredModsPackService.IsReplaceTarget(kma, nested));
         Assert.False(RequiredModsPackService.IsReplaceTarget(kma, entry));
         Assert.Null(RequiredModsPackService.FindLocalMatch(entry, [kma]));

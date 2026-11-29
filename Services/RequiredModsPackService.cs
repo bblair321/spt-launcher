@@ -3285,6 +3285,29 @@ namespace SptLauncherWpf.Services
                         continue;
                     }
 
+                    // BodyDrag extracts into KeepMeAlive/; never delete KeepMeAlive.dll.
+                    if (InstalledModsService.IsForeignPluginDllInFolder(dir!, full))
+                    {
+                        continue;
+                    }
+
+                    var folderLeaf = PathMatchLeaf(dir!);
+                    var dllLeaf = PathMatchLeaf(full);
+                    var entryWantsDll =
+                        ClientFileLeafMatches(entry, dllLeaf) || GuidTokenAgrees(dllLeaf, entry);
+                    if (!string.IsNullOrWhiteSpace(folderLeaf) &&
+                        folderLeaf == dllLeaf &&
+                        !entryWantsDll)
+                    {
+                        continue;
+                    }
+
+                    if (!pluginsRoot && !PathStrictlyMatchesPackEntry(full, entry) &&
+                        !entryWantsDll)
+                    {
+                        continue;
+                    }
+
                     if (pluginsRoot && !PathStrictlyMatchesPackEntry(full, entry))
                     {
                         continue;
@@ -4192,6 +4215,15 @@ namespace SptLauncherWpf.Services
                             InstalledModsService.FolderAgreesWithDistinctiveTokens(
                                 leaf, entry.Name, entry.Slug))
                         {
+                            var nestedLeaf = PathMatchLeaf(parts[^1]);
+                            if (!string.IsNullOrWhiteSpace(nestedLeaf) &&
+                                nestedLeaf != pluginFolder)
+                            {
+                                // KMABodyDrag.dll lives in KeepMeAlive/ — that folder
+                                // is K.M.A. - Fika, not BodyDrag.
+                                continue;
+                            }
+
                             return true;
                         }
                     }
