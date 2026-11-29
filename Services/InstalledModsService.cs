@@ -420,6 +420,24 @@ namespace SptLauncherWpf.Services
                 return false;
             }
 
+            // "KeepMeAlive BodyDrag" matches KeepMeAlive/ via the shared token.
+            // Reject when a GUID identity (bodydrag) is in the name but not the folder.
+            var guidParts = GuidIdentityParts(marker.Guid).ToList();
+            if (guidParts.Count > 0)
+            {
+                var specific = guidParts[^1];
+                var unmatched = DistinctiveIdentityTokens(marker.Name, marker.Slug)
+                    .Where(t =>
+                        !IdentityOverlapsPath(leaf, t) &&
+                        !FolderAgreesWithDistinctiveTokens(leaf, t, null))
+                    .ToList();
+                if (unmatched.Any(t =>
+                        t == specific || t.Contains(specific) || specific.Contains(t)))
+                {
+                    return false;
+                }
+            }
+
             if (IdentityOverlapsPath(leaf, marker.Slug, marker.Name, marker.Guid))
             {
                 return true;

@@ -2386,9 +2386,14 @@ namespace SptLauncherWpf.Services
                         {
                             targets.Add(full);
                             var dir = Path.GetDirectoryName(full);
+                            // BodyDrag extracts into KeepMeAlive/ — never stamp
+                            // that folder as BodyDrag or the next sync deletes it.
                             if (!string.IsNullOrWhiteSpace(dir) &&
                                 !IsPluginsRoot(sptRoot, dir) &&
-                                Directory.Exists(dir))
+                                Directory.Exists(dir) &&
+                                PathStrictlyMatchesPackEntry(dir, entry) &&
+                                (Directory.Exists(full) ||
+                                 !InstalledModsService.IsForeignPluginDllInFolder(dir, full)))
                             {
                                 targets.Add(dir);
                             }
@@ -2548,7 +2553,9 @@ namespace SptLauncherWpf.Services
                 {
                     foreach (var name in dllNames)
                     {
-                        if (File.Exists(Path.Combine(path, name)))
+                        var dll = Path.Combine(path, name);
+                        if (File.Exists(dll) &&
+                            !InstalledModsService.IsForeignPluginDllInFolder(path, dll))
                         {
                             return true;
                         }
@@ -3892,12 +3899,31 @@ namespace SptLauncherWpf.Services
             // Do not use PathBelongsToPackEntry here — its old generic `true`
             // fallback made K.M.A. match every plugin folder.
             candidates = beforePathFilter.Where(m =>
-                PathStrictlyMatchesPackEntry(m.Path, entry) ||
-                m.AllPaths.Any(p => PathStrictlyMatchesPackEntry(p, entry)) ||
-                (entry.ForgeModId is int fid && fid > 0 && m.ForgeModId == fid) ||
-                (!string.IsNullOrWhiteSpace(entry.Guid) &&
-                 string.Equals(m.ForgeGuid, entry.Guid, StringComparison.OrdinalIgnoreCase))
-            ).ToList();
+            {
+                if (PathStrictlyMatchesPackEntry(m.Path, entry) ||
+                    m.AllPaths.Any(p => PathStrictlyMatchesPackEntry(p, entry)))
+                {
+                    return true;
+                }
+
+                // BodyDrag sidecar/GUID on KeepMeAlive/ — Uninstall would
+                // delete KeepMeAlive.dll with the folder.
+                if (m.IsDirectory &&
+                    (ClientFilesAreNestedForeignDll(entry, PathMatchLeaf(m.Path)) ||
+                     (!InstalledModsService.FolderAgreesWithDistinctiveTokens(
+                          Path.GetFileName(m.Path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)),
+                          entry.Name,
+                          entry.Slug) &&
+                      !ClientFileLeafMatches(entry, PathMatchLeaf(m.Path)) &&
+                      !GuidTokenAgrees(PathMatchLeaf(m.Path), entry))))
+                {
+                    return false;
+                }
+
+                return (entry.ForgeModId is int fid && fid > 0 && m.ForgeModId == fid) ||
+                       (!string.IsNullOrWhiteSpace(entry.Guid) &&
+                        string.Equals(m.ForgeGuid, entry.Guid, StringComparison.OrdinalIgnoreCase));
+            }).ToList();
 
             // FOV Fix zips as FOVFix.dll; pack slug is fontaines-fov-fix. Trust the
             // BepInPlugin GUID when the path filter would drop a real install.
@@ -3909,7 +3935,8 @@ namespace SptLauncherWpf.Services
                     .Where(m =>
                         string.Equals(m.ForgeGuid, entry.Guid, StringComparison.OrdinalIgnoreCase) &&
                         !IsProtectedCorePluginPath(m.Path) &&
-                        !m.AllPaths.Any(IsProtectedCorePluginPath))
+                        !m.AllPaths.Any(IsProtectedCorePluginPath) &&
+                        !(m.IsDirectory && ClientFilesAreNestedForeignDll(entry, PathMatchLeaf(m.Path))))
                     .ToList();
             }
 
@@ -4089,6 +4116,48 @@ namespace SptLauncherWpf.Services
             return leaf == token || leaf.Contains(token) || token.Contains(leaf);
         }
 
+        /// BodyDrag lists <c>KeepMeAlive/KMABodyDrag.dll</c>. That folder is
+        /// K.M.A. - Fika, not BodyDrag.
+        internal static bool ClientFilesAreNestedForeignDll(RequiredModEntry entry, string folderLeaf)
+        {
+            if (string.IsNullOrWhiteSpace(folderLeaf) || entry.ClientFiles is not { Count: > 0 })
+            {
+                return false;
+            }
+
+            foreach (var rel in entry.ClientFiles)
+            {
+                if (string.IsNullOrWhiteSpace(rel))
+                {
+                    continue;
+                }
+
+                var parts = rel.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+                var pluginsIdx = Array.FindIndex(
+                    parts,
+                    p => p.Equals("plugins", StringComparison.OrdinalIgnoreCase));
+                if (pluginsIdx < 0 || pluginsIdx + 2 >= parts.Length)
+                {
+                    continue;
+                }
+
+                var pluginFolderName = parts[pluginsIdx + 1];
+                if (PathMatchLeaf(pluginFolderName) != folderLeaf)
+                {
+                    continue;
+                }
+
+                var nestedFile = parts[^1];
+                if (nestedFile.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) &&
+                    InstalledModsService.IsForeignPluginDllInFolder(pluginFolderName, nestedFile))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         internal static bool ClientFileLeafMatches(RequiredModEntry entry, string leaf)
         {
             if (string.IsNullOrWhiteSpace(leaf) || entry.ClientFiles is not { Count: > 0 })
@@ -4141,13 +4210,16 @@ namespace SptLauncherWpf.Services
             var namesAgree = InstalledModsService.FolderAgreesWithDistinctiveTokens(
                 leaf, entry.Name, entry.Slug);
 
-            if (!IsCorePluginGuid(entry.Guid) && GuidTokenAgrees(leaf, entry))
+            if (!IsCorePluginGuid(entry.Guid) &&
+                GuidTokenAgrees(leaf, entry) &&
+                !ClientFilesAreNestedForeignDll(entry, leaf))
             {
                 return true;
             }
 
             if (namesAgree &&
-                InstalledModsService.IdentityOverlapsPath(leaf, entry.Slug, entry.Name, entry.Guid))
+                InstalledModsService.IdentityOverlapsPath(leaf, entry.Slug, entry.Name, entry.Guid) &&
+                !ClientFilesAreNestedForeignDll(entry, leaf))
             {
                 return true;
             }
@@ -4215,12 +4287,11 @@ namespace SptLauncherWpf.Services
                             InstalledModsService.FolderAgreesWithDistinctiveTokens(
                                 leaf, entry.Name, entry.Slug))
                         {
-                            var nestedLeaf = PathMatchLeaf(parts[^1]);
-                            if (!string.IsNullOrWhiteSpace(nestedLeaf) &&
-                                nestedLeaf != pluginFolder)
+                            var nestedFile = parts[^1];
+                            if (nestedFile.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) &&
+                                InstalledModsService.IsForeignPluginDllInFolder(
+                                    pluginFolderPart, nestedFile))
                             {
-                                // KMABodyDrag.dll lives in KeepMeAlive/ — that folder
-                                // is K.M.A. - Fika, not BodyDrag.
                                 continue;
                             }
 

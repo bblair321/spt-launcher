@@ -1348,10 +1348,33 @@ public class RequiredModsPackTests
         };
         Assert.True(RequiredModsPackService.PathStrictlyMatchesPackEntry(
             @"D:\SPT\BepInEx\plugins\KeepMeAlive\KMABodyDrag.dll", liveName));
+        Assert.False(RequiredModsPackService.PathStrictlyMatchesPackEntry(kma.Path, liveName));
         Assert.False(RequiredModsPackService.IsReplaceTarget(kma, nested));
         Assert.False(RequiredModsPackService.IsReplaceTarget(kma, entry));
         Assert.Null(RequiredModsPackService.FindLocalMatch(entry, [kma]));
         Assert.Empty(RequiredModsPackService.FindAllLocalMatches(entry, [kma]));
+        var stampedFolder = new InstalledModInfo
+        {
+            DisplayName = "KeepMeAlive BodyDrag",
+            Kind = InstalledModKind.Client,
+            Path = kma.Path,
+            IsDirectory = true,
+            IsEnabled = true,
+            ForgeGuid = "com.keepmealive.bodydrag",
+            ForgeModId = 3308,
+            VersionHint = "1.2.1"
+        };
+        Assert.Null(RequiredModsPackService.FindLocalMatch(liveName, [stampedFolder]));
+        Assert.Empty(RequiredModsPackService.FindAllLocalMatches(liveName, [stampedFolder]));
+        Assert.False(InstalledModsService.MarkerBelongsToInstall(
+            new ForgeModMarker
+            {
+                Name = "KeepMeAlive BodyDrag",
+                Slug = "kma-bodydrag",
+                Guid = "com.keepmealive.bodydrag",
+                Version = "1.2.1"
+            },
+            kma.Path));
         Assert.False(InstalledModsService.MarkerBelongsToInstall(
             new ForgeModMarker
             {

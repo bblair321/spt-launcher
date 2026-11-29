@@ -314,6 +314,24 @@ public class InstalledModsServiceTests
                 kma, Path.Combine(kma, "KMABodyDrag.dll")));
             Assert.False(InstalledModsService.IsForeignPluginDllInFolder(
                 kma, Path.Combine(kma, "KeepMeAlive.dll")));
+            Assert.False(InstalledModsService.MarkerBelongsToInstall(
+                new ForgeModMarker
+                {
+                    Name = "KeepMeAlive BodyDrag",
+                    Slug = "kma-bodydrag",
+                    Guid = "com.keepmealive.bodydrag",
+                    Version = "1.2.1"
+                },
+                kma));
+            Assert.True(InstalledModsService.MarkerBelongsToInstall(
+                new ForgeModMarker
+                {
+                    Name = "K.M.A. - Fika",
+                    Slug = "kma-fika",
+                    Guid = "com.keepmealive.fika",
+                    Version = "1.2.1"
+                },
+                kma));
         }
         finally
         {
