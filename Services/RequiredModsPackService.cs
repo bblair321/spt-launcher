@@ -375,6 +375,7 @@ namespace SptLauncherWpf.Services
             TryFillKnownKeepMeAlive(entry);
             TryFillKnownKmaBodyDrag(entry);
             TryFillKnownProjectRefresh(entry);
+            TryFillKnownRealismCommonLib(entry);
 
             if (entry.CanAutoInstall && !IsPrivateLanDownloadHost(entry.DownloadUrl))
             {
@@ -486,7 +487,7 @@ namespace SptLauncherWpf.Services
                 or "com.mpstark.dynamicmaps"
                 or "com.tyfon.uifixes"
                 or "com.fontaine.fovfix"
-                or "com.fontaine.spt-realism-common-lib"
+                or RealismCommonLibGuid
                 or "com.keepmealive.bodydrag"
                 or "com.gaylatea.uselooseloot"
                 or "katrin0522.fastsellinflea"
@@ -508,6 +509,55 @@ namespace SptLauncherWpf.Services
         }
 
         internal const string FovStandaloneVersion = "4.1.0";
+        internal const int RealismCommonLibForgeModId = 3135;
+        internal const string RealismCommonLibGuid = "com.fontaine.spt-realism-common-lib";
+
+        internal static bool IsRealismCommonLibPackEntry(RequiredModEntry entry)
+        {
+            if (entry.ForgeModId == RealismCommonLibForgeModId)
+            {
+                return true;
+            }
+
+            if (EntryGuids(entry).Any(g =>
+                    g.Equals(RealismCommonLibGuid, StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+
+            var key = $"{entry.Slug} {entry.Name}".ToLowerInvariant();
+            return key.Contains("realism-common") ||
+                   key.Contains("realismcommon") ||
+                   key.Contains("spt-realism-common");
+        }
+
+        internal static RequiredModEntry CreateRealismCommonLibPackEntry() =>
+            new()
+            {
+                Name = "SPT Realism Common Lib",
+                Slug = "spt-realism-common-lib",
+                Guid = RealismCommonLibGuid,
+                ForgeModId = RealismCommonLibForgeModId,
+                Version = "0.1.0",
+                Enabled = true
+            };
+
+        internal static bool TryFillKnownRealismCommonLib(RequiredModEntry entry)
+        {
+            if (!IsRealismCommonLibPackEntry(entry))
+            {
+                return false;
+            }
+
+            entry.Guid = string.IsNullOrWhiteSpace(entry.Guid) ? RealismCommonLibGuid : entry.Guid;
+            entry.ForgeModId = RealismCommonLibForgeModId;
+            if (string.IsNullOrWhiteSpace(entry.Slug))
+            {
+                entry.Slug = "spt-realism-common-lib";
+            }
+
+            return true;
+        }
 
         internal static bool IsFovPackEntry(RequiredModEntry entry)
         {
@@ -542,7 +592,7 @@ namespace SptLauncherWpf.Services
                 }
 
                 if ((m.ForgeGuid ?? "").Equals(
-                        "com.fontaine.spt-realism-common-lib",
+                        RealismCommonLibGuid,
                         StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
@@ -1010,8 +1060,10 @@ namespace SptLauncherWpf.Services
 
             var items = new List<RequiredModDiffItem>();
             var matchedLocal = new HashSet<InstalledModInfo>();
+            var packEntries = CanonicalPackEntries(pack.Mods);
+            var packHasRealismLib = packEntries.Any(IsRealismCommonLibPackEntry);
 
-            foreach (var entry in CanonicalPackEntries(pack.Mods))
+            foreach (var entry in packEntries)
             {
                 if (IsSptFikaCorePackEntry(entry))
                 {
@@ -1106,7 +1158,12 @@ namespace SptLauncherWpf.Services
                 // `.dll.disabled`). Fika CRC-checks optional HUD if two clients
                 // load it, so players must match those bytes — version strings
                 // are not enough (Dynamic Maps 2.0.0 vs 1.3.0 BepInPlugin).
-                if (entry.PluginFileSize is long expectedSize and > 0 &&
+                // FOV 5.x hashes must not overwrite standalone 4.1.0 while
+                // RealismCommonLib is still missing (BepInEx will not load 5.x).
+                var skipFovHostBytes = IsFovPackEntry(entry) &&
+                                       !HasEnabledRealismCommonLib(clientMods);
+                if (!skipFovHostBytes &&
+                    entry.PluginFileSize is long expectedSize and > 0 &&
                     LocalPrimaryPluginDllLength(entry, copies) is long localSize &&
                     localSize != expectedSize)
                 {
@@ -1120,7 +1177,7 @@ namespace SptLauncherWpf.Services
                     continue;
                 }
 
-                if (PluginFilesMismatch(entry, copies) is string mismatch)
+                if (!skipFovHostBytes && PluginFilesMismatch(entry, copies) is string mismatch)
                 {
                     items.Add(new RequiredModDiffItem
                     {
@@ -1133,7 +1190,8 @@ namespace SptLauncherWpf.Services
                 }
 
                 var localVersion = (local.VersionHint ?? "").Trim();
-                if (FovNeedsStandaloneFallback(entry, local, clientMods))
+                if (FovNeedsStandaloneFallback(entry, local, clientMods) &&
+                    !packHasRealismLib)
                 {
                     items.Add(new RequiredModDiffItem
                     {
@@ -1607,6 +1665,19 @@ namespace SptLauncherWpf.Services
         {
             TryFillKnownGitHubDownload(entry);
             TryFillPackMirrorDownload(entry);
+
+            // Host Combined Start zips FOV 5.x. Installing that without
+            // RealismCommonLib leaves BepInEx: "missing dependencies".
+            if (IsFovPackEntry(entry) &&
+                !HasEnabledRealismCommonLib(sptRoot) &&
+                FovVersionNeedsRealismCommonLib(entry.Version))
+            {
+                progress?.Report(new RequiredModsSyncProgress
+                {
+                    Message = $"{entry.DisplayName}: skipping host 5.x zip until RealismCommonLib is present — trying Forge 4.1.0…"
+                });
+                return await InstallForgePackEntryAsync(entry, sptRoot, progress, cancellationToken);
+            }
 
             if (!string.IsNullOrWhiteSpace(entry.DownloadUrl))
             {
@@ -4102,7 +4173,30 @@ namespace SptLauncherWpf.Services
                 kept.Add(entry);
             }
 
-            return kept;
+            return EnsureFovRealismCommonLibDependency(kept);
+        }
+
+        /// FOV Fix 5.x hard-requires Forge 3135. Headless packs omit it because
+        /// the host disables player HUD plugins.
+        internal static List<RequiredModEntry> EnsureFovRealismCommonLibDependency(
+            List<RequiredModEntry> mods)
+        {
+            if (mods.Any(IsRealismCommonLibPackEntry))
+            {
+                return mods;
+            }
+
+            var needsLib = mods.Any(e =>
+                IsFovPackEntry(e) &&
+                (FovVersionNeedsRealismCommonLib(e.Version) ||
+                 string.IsNullOrWhiteSpace(e.Version)));
+            if (!needsLib)
+            {
+                return mods;
+            }
+
+            mods.Insert(0, CreateRealismCommonLibPackEntry());
+            return mods;
         }
 
         internal static bool GuidTokenAgrees(string leaf, RequiredModEntry entry)
