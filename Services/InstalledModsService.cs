@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Text;
 
 namespace SptLauncherWpf.Services
 {
@@ -146,7 +147,7 @@ namespace SptLauncherWpf.Services
                         Kind = InstalledModKind.Client,
                         IsEnabled = !IsDisabledName(name),
                         IsDirectory = true,
-                        VersionHint = marker?.Version ?? TryReadFolderPluginVersion(dir),
+                        VersionHint = PreferReportedVersion(marker?.Version, dir),
                         ForgeModId = marker is { ForgeModId: > 0 } ? marker.ForgeModId : null,
                         ForgeGuid = marker?.Guid,
                         ForgeSlug = marker?.Slug,
@@ -617,12 +618,138 @@ namespace SptLauncherWpf.Services
                 Kind = InstalledModKind.Client,
                 IsEnabled = !IsDisabledName(name),
                 IsDirectory = false,
-                VersionHint = marker?.Version,
+                VersionHint = PreferReportedVersion(marker?.Version, file),
                 ForgeModId = marker is { ForgeModId: > 0 } ? marker.ForgeModId : null,
                 ForgeGuid = marker?.Guid,
                 ForgeSlug = marker?.Slug,
                 ForgeName = marker?.Name
             };
+        }
+
+        /// Sidecar `"0"` / `"-"` is pack-empty, not BepInPlugin 5.0.0.
+        internal static bool IsUnusableSidecarVersion(string? version)
+        {
+            if (string.IsNullOrWhiteSpace(version))
+            {
+                return true;
+            }
+
+            var n = version.Trim();
+            return n is "0" or "-" or "0.0" or "0.0.0";
+        }
+
+        internal static string? PreferReportedVersion(string? reported, string? path)
+        {
+            if (!IsUnusableSidecarVersion(reported))
+            {
+                return reported!.Trim();
+            }
+
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return null;
+            }
+
+            if (Directory.Exists(path))
+            {
+                return TryReadFolderPluginVersion(path);
+            }
+
+            return TryReadBepInPluginVersion(path) ?? TryReadDllVersion(path);
+        }
+
+        internal static bool DllContainsAscii(string? path, string ascii)
+        {
+            if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(ascii))
+            {
+                return false;
+            }
+
+            try
+            {
+                if (File.Exists(path) &&
+                    path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                {
+                    var bytes = File.ReadAllBytes(path);
+                    return Encoding.ASCII.GetString(bytes)
+                        .Contains(ascii, StringComparison.Ordinal);
+                }
+
+                if (!Directory.Exists(path))
+                {
+                    return false;
+                }
+
+                foreach (var dll in Directory.GetFiles(path, "*.dll"))
+                {
+                    if (DllContainsAscii(dll, ascii))
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch
+            {
+                // unreadable plugin
+            }
+
+            return false;
+        }
+
+        internal static string? TryReadBepInPluginVersion(string path)
+        {
+            try
+            {
+                if (!File.Exists(path) ||
+                    !path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                {
+                    return null;
+                }
+
+                return TryParseBepInPluginVersion(File.ReadAllBytes(path));
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        internal static string? TryParseBepInPluginVersion(byte[] bytes)
+        {
+            var ascii = Encoding.ASCII.GetString(bytes);
+            foreach (var name in new[] { "Fontaine-FOVFix", "FOVFix" })
+            {
+                var i = ascii.IndexOf(name, StringComparison.Ordinal);
+                if (i < 0)
+                {
+                    continue;
+                }
+
+                var after = i + name.Length;
+                while (after < ascii.Length && (ascii[after] < 32 || ascii[after] > 126))
+                {
+                    after++;
+                }
+
+                var end = after;
+                while (end < ascii.Length &&
+                       end - after < 16 &&
+                       (char.IsDigit(ascii[end]) || ascii[end] == '.'))
+                {
+                    end++;
+                }
+
+                if (end > after)
+                {
+                    var version = ascii[after..end];
+                    if (version.Contains('.'))
+                    {
+                        return version;
+                    }
+                }
+            }
+
+            return null;
         }
 
         internal static bool IsGenericIdentityToken(string token) =>
@@ -689,8 +816,10 @@ namespace SptLauncherWpf.Services
                     return null;
                 }
 
-                var info = FileVersionInfo.GetVersionInfo(preferred);
-                return NormalizeFileVersion(info.ProductVersion ?? info.FileVersion);
+                return TryReadBepInPluginVersion(preferred) ??
+                       NormalizeFileVersion(
+                           FileVersionInfo.GetVersionInfo(preferred).ProductVersion
+                           ?? FileVersionInfo.GetVersionInfo(preferred).FileVersion);
             }
             catch
             {

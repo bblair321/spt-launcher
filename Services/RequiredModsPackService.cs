@@ -509,6 +509,8 @@ namespace SptLauncherWpf.Services
         }
 
         internal const string FovStandaloneVersion = "4.1.0";
+        internal const string FovStandaloneGitHubZip =
+            "https://github.com/space-commits/SPT-FOV-Fix/releases/download/v4.1.0/Fontaine-FOV-Fix-v4.1.0-SPT-v4.1.x.zip";
         internal const int RealismCommonLibForgeModId = 3135;
         internal const string RealismCommonLibGuid = "com.fontaine.spt-realism-common-lib";
 
@@ -637,6 +639,7 @@ namespace SptLauncherWpf.Services
         }
 
         /// FOV 5.x is installed but RealismCommonLib is not — BepInEx will refuse to load it.
+        /// Sidecar `"0"` / FileVersion 1.0.0.0 used to hide a live 5.0.0 DLL.
         internal static bool FovNeedsStandaloneFallback(
             RequiredModEntry entry,
             InstalledModInfo local,
@@ -647,7 +650,31 @@ namespace SptLauncherWpf.Services
                 return false;
             }
 
-            return FovVersionNeedsRealismCommonLib(local.VersionHint);
+            return FovVersionNeedsRealismCommonLib(local.VersionHint) ||
+                   InstalledModsService.DllContainsAscii(local.Path, RealismCommonLibGuid);
+        }
+
+        internal static bool ShouldForceFovStandalone(RequiredModEntry entry)
+        {
+            if (!IsFovPackEntry(entry))
+            {
+                return false;
+            }
+
+            var ver = (entry.Version ?? "").Trim();
+            return string.IsNullOrWhiteSpace(ver) ||
+                   ver is "0" or "-" ||
+                   FovVersionNeedsRealismCommonLib(ver);
+        }
+
+        internal static void StampFovStandaloneDownload(RequiredModEntry entry)
+        {
+            entry.Version = FovStandaloneVersion;
+            entry.DownloadUrl = FovStandaloneGitHubZip;
+            entry.DownloadKind = "direct";
+            entry.ClientFiles = [];
+            entry.PluginFiles = [];
+            entry.PluginFileSize = null;
         }
 
         /// Pack may still say 5.0.1 while this client correctly runs standalone 4.1.0.
@@ -1666,17 +1693,16 @@ namespace SptLauncherWpf.Services
             TryFillKnownGitHubDownload(entry);
             TryFillPackMirrorDownload(entry);
 
-            // Host Combined Start zips FOV 5.x. Installing that without
-            // RealismCommonLib leaves BepInEx: "missing dependencies".
-            if (IsFovPackEntry(entry) &&
-                !HasEnabledRealismCommonLib(sptRoot) &&
-                FovVersionNeedsRealismCommonLib(entry.Version))
+            // Host Combined Start used to zip FOV 5.x (same byte size as 4.1.0).
+            // Installing that without RealismCommonLib leaves BepInEx:
+            // "missing dependencies: com.fontaine.spt-realism-common-lib".
+            if (IsFovPackEntry(entry) && !HasEnabledRealismCommonLib(sptRoot))
             {
+                StampFovStandaloneDownload(entry);
                 progress?.Report(new RequiredModsSyncProgress
                 {
-                    Message = $"{entry.DisplayName}: skipping host 5.x zip until RealismCommonLib is present — trying Forge 4.1.0…"
+                    Message = $"{entry.DisplayName}: installing standalone {FovStandaloneVersion} (no RealismCommonLib on this pack)…"
                 });
-                return await InstallForgePackEntryAsync(entry, sptRoot, progress, cancellationToken);
             }
 
             if (!string.IsNullOrWhiteSpace(entry.DownloadUrl))
@@ -4173,29 +4199,30 @@ namespace SptLauncherWpf.Services
                 kept.Add(entry);
             }
 
-            return EnsureFovRealismCommonLibDependency(kept);
+            return ClampFovToStandaloneWhenLibAbsent(kept);
         }
 
-        /// FOV Fix 5.x hard-requires Forge 3135. Headless packs omit it because
-        /// the host disables player HUD plugins.
-        internal static List<RequiredModEntry> EnsureFovRealismCommonLibDependency(
+        /// FOV 5.x hard-requires RealismCommonLib, which Forge does not ship
+        /// for SPT 4.1. Do not auto-install that lib — rewrite the pack row to
+        /// standalone 4.1.0 so Sync cannot pull host 5.x bytes.
+        internal static List<RequiredModEntry> ClampFovToStandaloneWhenLibAbsent(
             List<RequiredModEntry> mods)
         {
-            if (mods.Any(IsRealismCommonLibPackEntry))
+            if (mods.Any(e =>
+                    IsRealismCommonLibPackEntry(e) &&
+                    !LooksLikeDisabledLeftoverPackEntry(e)))
             {
                 return mods;
             }
 
-            var needsLib = mods.Any(e =>
-                IsFovPackEntry(e) &&
-                (FovVersionNeedsRealismCommonLib(e.Version) ||
-                 string.IsNullOrWhiteSpace(e.Version)));
-            if (!needsLib)
+            foreach (var entry in mods.Where(IsFovPackEntry))
             {
-                return mods;
+                if (ShouldForceFovStandalone(entry))
+                {
+                    StampFovStandaloneDownload(entry);
+                }
             }
 
-            mods.Insert(0, CreateRealismCommonLibPackEntry());
             return mods;
         }
 

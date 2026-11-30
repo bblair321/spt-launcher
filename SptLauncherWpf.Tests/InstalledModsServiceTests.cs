@@ -224,6 +224,41 @@ public class InstalledModsServiceTests
     }
 
     [Fact]
+    public void Scan_fov_sidecar_zero_reads_bepinplugin_version()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "spt-fov-scan-" + Guid.NewGuid().ToString("N"));
+        var plugins = Path.Combine(root, "BepInEx", "plugins");
+        Directory.CreateDirectory(plugins);
+        var dll = Path.Combine(plugins, "FOVFix.dll");
+        File.WriteAllBytes(
+            dll,
+            System.Text.Encoding.ASCII.GetBytes(
+                "MZ\0com.fontaine.fovfix\0Fontaine-FOVFix\05.0.0\0com.fontaine.spt-realism-common-lib"));
+        ForgeModMarker.Write(dll, isDirectory: false, new ForgeModMarker
+        {
+            ForgeModId = 701,
+            Guid = "com.fontaine.fovfix",
+            Name = "Fontaine's FOV Fix",
+            Slug = "fontaines-fov-fix",
+            Version = "0"
+        });
+
+        try
+        {
+            var mod = Assert.Single(
+                InstalledModsService.ScanInstalledMods(root)
+                    .Where(m => m.Kind == InstalledModKind.Client));
+            Assert.Equal("5.0.0", mod.VersionHint);
+            Assert.True(InstalledModsService.DllContainsAscii(
+                dll, "com.fontaine.spt-realism-common-lib"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Scan_keeps_sidecar_when_plugin_folder_does_not_contain_slug()
     {
         var root = Path.Combine(Path.GetTempPath(), "spt-mods-sidecar-" + Guid.NewGuid().ToString("N"));
