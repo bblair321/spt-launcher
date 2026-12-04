@@ -1,5 +1,6 @@
 using System.IO;
 using System.Net;
+using System.Text;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Security.Authentication;
@@ -441,12 +442,15 @@ namespace SptLauncherWpf.Services
                 key.Contains("realism-common") ||
                 key.Contains("fovfix") ||
                 key.Contains("fov-fix") ||
-                key.Contains("bodydrag"))
+                key.Contains("bodydrag") ||
+                key.Contains("adaptivetrader") ||
+                key.Contains("adaptive-trader") ||
+                key.Contains("adaptive trader"))
             {
                 return true;
             }
 
-            if (entry.ForgeModId is 2025)
+            if (entry.ForgeModId is 2025 or 3377)
             {
                 return true;
             }
@@ -461,7 +465,9 @@ namespace SptLauncherWpf.Services
                     p.Contains("realismcommonlib") ||
                     p.Contains("fovfix") ||
                     p.Contains("kmabodydrag") ||
-                    p.Contains("bodydrag"))
+                    p.Contains("bodydrag") ||
+                    p.Contains("adaptivetraderui") ||
+                    p.Contains("hpt-adaptivetraderui"))
                 {
                     return true;
                 }
@@ -499,6 +505,7 @@ namespace SptLauncherWpf.Services
                 or "mattexe.bossnotifier"
                 or "com.borkel.nvgmasks"
                 or "com.kaeno.traderscrolling"
+                or "com.henryplaytime.adaptivetraderui"
                 or "com.ruafcomehome.tacticaltoaster"
                 or "com.terkoiz.flareeventnotifier"
                 or "com.zgfuedkx.allquestscheckmarks"
@@ -506,6 +513,109 @@ namespace SptLauncherWpf.Services
                 or "com.wtt.commonlib"
                 or "com.matsix.sptvr"
                 or "com.matsix.sptvr.fikasync";
+        }
+
+        internal const string AdaptiveTraderSafeConfigRel =
+            "BepInEx/config/com.henryplaytime.adaptivetraderui.cfg";
+
+        /// Must match spt-server-manager ADAPTIVE_TRADER_SAFE_CONFIG bytes (LF).
+        internal static readonly string AdaptiveTraderSafeConfig = string.Join("\n",
+        [
+            "## Settings file was created by plugin henryplaytime-AdaptiveTraderUI v5.0.0",
+            "## Plugin GUID: com.henryplaytime.adaptivetraderui",
+            "",
+            "[Advanced]",
+            "",
+            "## Diagnostic Dump",
+            "# Setting type: Boolean",
+            "# Default value: false",
+            "Diagnostic Dump = false",
+            "",
+            "## Debug Logging",
+            "# Setting type: Boolean",
+            "# Default value: false",
+            "Debug Logging = false",
+            "",
+            "[Config]",
+            "",
+            "## Scroll Wheel Speed",
+            "# Setting type: Single",
+            "# Default value: 30",
+            "# Acceptable value range: From 1 to 500",
+            "Scroll Wheel Speed = 30",
+            "",
+            "## Trader Strip Scrolling",
+            "# Setting type: Boolean",
+            "# Default value: true",
+            "Trader Strip Scrolling = false",
+            "",
+            "## Use Elastic",
+            "# Setting type: Boolean",
+            "# Default value: true",
+            "Use Elastic = true",
+            "",
+            "## Enable Player Card Tweaks",
+            "# Setting type: Boolean",
+            "# Default value: true",
+            "Enable Player Card Tweaks = false",
+            "",
+            "[Layout]",
+            "",
+            "## Merchants Layout Mode",
+            "# Setting type: String",
+            "# Default value: Wrap",
+            "Merchants Layout Mode = None",
+            "",
+            "## Merchants Per Row",
+            "# Setting type: Int32",
+            "# Default value: 8",
+            "# Acceptable value range: From 1 to 20",
+            "Merchants Per Row = 8",
+            "",
+            "## Trader Columns",
+            "# Setting type: Int32",
+            "# Default value: 0",
+            "# Acceptable value range: From 0 to 20",
+            "Trader Columns = 0",
+        ]) + "\n";
+
+        internal static bool IsAdaptiveTraderPackEntry(RequiredModEntry entry)
+        {
+            if (entry.ForgeModId is 3377)
+            {
+                return true;
+            }
+
+            if (EntryGuids(entry).Any(g =>
+                    g.Equals("com.henryplaytime.adaptivetraderui", StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+
+            var key = $"{entry.Slug} {entry.Name}".ToLowerInvariant();
+            return key.Contains("adaptivetrader") || key.Contains("adaptive-trader") ||
+                   key.Contains("adaptive trader");
+        }
+
+        internal static void WriteAdaptiveTraderSafeConfig(string sptRoot)
+        {
+            if (string.IsNullOrWhiteSpace(sptRoot))
+            {
+                return;
+            }
+
+            var path = Path.Combine(
+                sptRoot,
+                "BepInEx",
+                "config",
+                "com.henryplaytime.adaptivetraderui.cfg");
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            File.WriteAllBytes(path, Encoding.UTF8.GetBytes(AdaptiveTraderSafeConfig));
         }
 
         internal const string FovStandaloneVersion = "4.1.0";
@@ -1693,6 +1803,11 @@ namespace SptLauncherWpf.Services
             TryFillKnownGitHubDownload(entry);
             TryFillPackMirrorDownload(entry);
 
+            if (IsAdaptiveTraderPackEntry(entry))
+            {
+                WriteAdaptiveTraderSafeConfig(sptRoot);
+            }
+
             // Host Combined Start used to zip FOV 5.x (same byte size as 4.1.0).
             // Installing that without RealismCommonLib leaves BepInEx:
             // "missing dependencies: com.fontaine.spt-realism-common-lib".
@@ -2756,12 +2871,13 @@ namespace SptLauncherWpf.Services
             {
                 var rel = (file.Path ?? "").Replace('\\', '/');
                 if (string.IsNullOrWhiteSpace(rel) ||
-                    !rel.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                    !(rel.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
+                      rel.EndsWith(".cfg", StringComparison.OrdinalIgnoreCase)))
                 {
                     continue;
                 }
 
-                var localPath = FindLocalPluginFile(copies, rel);
+                var localPath = ResolvePackRelativeFile(copies, rel);
                 if (string.IsNullOrWhiteSpace(localPath) || !File.Exists(localPath))
                 {
                     return $"plugin DLL missing ({Path.GetFileName(rel)})";
@@ -2792,6 +2908,50 @@ namespace SptLauncherWpf.Services
             }
 
             return null;
+        }
+
+        internal static string? TrySptRootFromInstalled(IEnumerable<InstalledModInfo> copies)
+        {
+            foreach (var copy in copies)
+            {
+                foreach (var path in copy.AllPaths.Append(copy.Path))
+                {
+                    if (string.IsNullOrWhiteSpace(path))
+                    {
+                        continue;
+                    }
+
+                    var n = path.Replace('/', Path.DirectorySeparatorChar);
+                    var idx = n.IndexOf(
+                        $"{Path.DirectorySeparatorChar}BepInEx{Path.DirectorySeparatorChar}",
+                        StringComparison.OrdinalIgnoreCase);
+                    if (idx >= 0)
+                    {
+                        return n[..idx];
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        internal static string? ResolvePackRelativeFile(
+            IReadOnlyList<InstalledModInfo> copies,
+            string relativePath)
+        {
+            var root = TrySptRootFromInstalled(copies);
+            if (!string.IsNullOrWhiteSpace(root))
+            {
+                var full = Path.GetFullPath(Path.Combine(
+                    root,
+                    relativePath.Replace('/', Path.DirectorySeparatorChar)));
+                if (File.Exists(full))
+                {
+                    return full;
+                }
+            }
+
+            return FindLocalPluginFile(copies, relativePath);
         }
 
         internal static string? FindLocalPluginFile(IReadOnlyList<InstalledModInfo> copies, string relativePath)

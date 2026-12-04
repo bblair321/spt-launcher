@@ -2368,6 +2368,86 @@ public class RequiredModsPackTests
         }
     }
 
+    [Fact]
+    public void Diff_adaptive_trader_missing_pack_config_needs_sync()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "spt-atui-cfg-" + Guid.NewGuid().ToString("N"));
+        var plugins = Path.Combine(root, "BepInEx", "plugins");
+        Directory.CreateDirectory(plugins);
+        var dll = Path.Combine(plugins, "HPT-AdaptiveTraderUI.dll");
+        var dllBytes = new byte[] { 0x4D, 0x5A, 0x00, 0x00 };
+        File.WriteAllBytes(dll, dllBytes);
+        var cfgBytes = System.Text.Encoding.UTF8.GetBytes(
+            RequiredModsPackService.AdaptiveTraderSafeConfig);
+        var entry = new RequiredModEntry
+        {
+            Name = "Adaptive Trader UI",
+            Slug = "adaptive-trader-ui",
+            Guid = "com.henryplaytime.adaptivetraderui",
+            ForgeModId = 3377,
+            Version = "5.0.0",
+            Enabled = true,
+            ClientFiles =
+            [
+                "BepInEx/plugins/HPT-AdaptiveTraderUI.dll",
+                RequiredModsPackService.AdaptiveTraderSafeConfigRel
+            ],
+            PluginFiles =
+            [
+                new PluginFileIdentity
+                {
+                    Path = "BepInEx/plugins/HPT-AdaptiveTraderUI.dll",
+                    Size = dllBytes.Length,
+                    Sha256 = Convert.ToHexString(
+                        System.Security.Cryptography.SHA256.HashData(dllBytes)).ToLowerInvariant()
+                },
+                new PluginFileIdentity
+                {
+                    Path = RequiredModsPackService.AdaptiveTraderSafeConfigRel,
+                    Size = cfgBytes.Length,
+                    Sha256 = Convert.ToHexString(
+                        System.Security.Cryptography.SHA256.HashData(cfgBytes)).ToLowerInvariant()
+                }
+            ]
+        };
+        var local = new InstalledModInfo
+        {
+            DisplayName = "Adaptive Trader UI",
+            Kind = InstalledModKind.Client,
+            Path = dll,
+            IsDirectory = false,
+            IsEnabled = true,
+            ForgeGuid = "com.henryplaytime.adaptivetraderui",
+            ForgeModId = 3377,
+            VersionHint = "5.0.0"
+        };
+        try
+        {
+            Assert.True(RequiredModsPackService.IsPlayersOnlyGuid(
+                "com.henryplaytime.adaptivetraderui"));
+            var missing = RequiredModsPackService.Instance.Diff(
+                new RequiredModsPack { Mods = [entry] },
+                [local]);
+            Assert.True(missing.NeedsSync);
+            var item = Assert.Single(
+                missing.Items.Where(i => i.PackEntry?.ForgeModId == 3377));
+            Assert.Equal(RequiredModDiffStatus.WrongVersion, item.Status);
+
+            RequiredModsPackService.WriteAdaptiveTraderSafeConfig(root);
+            var ok = RequiredModsPackService.Instance.Diff(
+                new RequiredModsPack { Mods = [entry] },
+                [local]);
+            var okItem = Assert.Single(
+                ok.Items.Where(i => i.PackEntry?.ForgeModId == 3377));
+            Assert.Equal(RequiredModDiffStatus.Ok, okItem.Status);
+            Assert.False(ok.NeedsSync);
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { /* temp */ }
+        }
+    }
+
     private static RequiredModDiffItem Find(RequiredModsDiffResult diff, string name) =>
         diff.Items.First(i => i.PackEntry?.Name == name);
 
