@@ -597,7 +597,35 @@ namespace SptLauncherWpf.Services
                 return false;
             }
 
+            // WTT-ContentBackport-MainMenu.dll sits in WTT-ContentBackportClient/.
+            // The names do not contain each other, but the installer stamps the
+            // same Forge id on every file in the zip.
+            if (MarkersAreSameMod(folderPath, dllPath))
+            {
+                return false;
+            }
+
             return true;
+        }
+
+        static bool MarkersAreSameMod(string folderPath, string dllPath)
+        {
+            var folder = ForgeModMarker.TryRead(folderPath, isDirectory: true);
+            var dll = ForgeModMarker.TryRead(dllPath, isDirectory: false);
+            if (folder == null || dll == null)
+            {
+                return false;
+            }
+
+            if (folder.ForgeModId is int folderId and > 0 &&
+                dll.ForgeModId is int dllId and > 0 &&
+                folderId == dllId)
+            {
+                return true;
+            }
+
+            return !string.IsNullOrWhiteSpace(folder.Guid) &&
+                   string.Equals(folder.Guid, dll.Guid, StringComparison.OrdinalIgnoreCase);
         }
 
         private static InstalledModInfo ClientPluginFileInfo(string file)

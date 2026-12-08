@@ -319,6 +319,36 @@ public class InstalledModsServiceTests
     }
 
     [Fact]
+    public void Scan_does_not_list_content_backport_mainmenu_as_its_own_mod()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "spt-backport-" + Guid.NewGuid().ToString("N"));
+        var dir = Path.Combine(root, "BepInEx", "plugins", "WTT-ContentBackportClient");
+        Directory.CreateDirectory(dir);
+        var marker = """
+            {"forgeModId":2512,"guid":"com.wtt.contentbackport","slug":"wtt-content-backport","name":"WTT - Content Backport","version":"2.0.7"}
+            """;
+        File.WriteAllText(Path.Combine(dir, ".forge-mod.json"), marker);
+        File.WriteAllText(Path.Combine(dir, "WTT-ContentBackportClient.dll"), "client");
+        File.WriteAllText(Path.Combine(dir, "WTT-ContentBackportClient.dll.forge-mod.json"), marker);
+        File.WriteAllText(Path.Combine(dir, "WTT-ContentBackport-MainMenu.dll"), "menu");
+        File.WriteAllText(Path.Combine(dir, "WTT-ContentBackport-MainMenu.dll.forge-mod.json"), marker);
+        try
+        {
+            Assert.False(InstalledModsService.IsForeignPluginDllInFolder(
+                dir, Path.Combine(dir, "WTT-ContentBackport-MainMenu.dll")));
+            var mods = InstalledModsService.ScanInstalledMods(root)
+                .Where(m => m.Kind == InstalledModKind.Client)
+                .ToList();
+            Assert.Single(mods);
+            Assert.True(mods[0].IsDirectory);
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
     public void ScanInstalledMods_lists_bodydrag_dll_inside_keepmealive_folder()
     {
         var root = Path.Combine(Path.GetTempPath(), "spt-kma-nested-" + Guid.NewGuid().ToString("N"));
