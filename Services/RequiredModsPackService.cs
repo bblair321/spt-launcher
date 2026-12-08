@@ -694,6 +694,22 @@ namespace SptLauncherWpf.Services
             return v.Length > 0 && CompareVersionRank(v, "5.0.0") >= 0;
         }
 
+        internal static bool IsInstalledFovFix(InstalledModInfo mod)
+        {
+            if (mod.ForgeModId is 701)
+            {
+                return true;
+            }
+
+            if ((mod.ForgeGuid ?? "").Equals("com.fontaine.fovfix", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            var leaf = PathMatchLeaf(mod.Path ?? "");
+            return leaf is "fovfix" or "fontainefovfix";
+        }
+
         internal static bool HasEnabledRealismCommonLib(IEnumerable<InstalledModInfo> installed)
         {
             foreach (var m in installed)
@@ -1347,8 +1363,7 @@ namespace SptLauncherWpf.Services
 
                 var staleCopies = StaleLocalCopies(entry, local, copies);
                 var leftover = staleCopies.Count > 0;
-                if ((!IsLocalVersionSatisfied(entry, local) &&
-                     !FovStandaloneVersionSatisfied(entry, local, clientMods)) || leftover)
+                if (!IsLocalVersionSatisfied(entry, local) || leftover)
                 {
                     var requiredVersion = (entry.Version ?? "").Trim();
                     var message = leftover && IsLocalVersionSatisfied(entry, local)
@@ -1979,18 +1994,6 @@ namespace SptLauncherWpf.Services
                 WriteAdaptiveTraderSafeConfig(sptRoot);
             }
 
-            // Host Combined Start used to zip FOV 5.x (same byte size as 4.1.0).
-            // Installing that without RealismCommonLib leaves BepInEx:
-            // "missing dependencies: com.fontaine.spt-realism-common-lib".
-            if (IsFovPackEntry(entry) && !HasEnabledRealismCommonLib(sptRoot))
-            {
-                StampFovStandaloneDownload(entry);
-                progress?.Report(new RequiredModsSyncProgress
-                {
-                    Message = $"{entry.DisplayName}: installing standalone {FovStandaloneVersion} (no RealismCommonLib on this pack)…"
-                });
-            }
-
             if (!string.IsNullOrWhiteSpace(entry.DownloadUrl))
             {
                 PackInstallResult hosted;
@@ -2123,12 +2126,6 @@ namespace SptLauncherWpf.Services
             }
 
             var toTry = ForgeVersionsToTry(versions, entry.Version, TryDetectSptVersion(sptRoot));
-            if (IsFovPackEntry(entry) && !HasEnabledRealismCommonLib(sptRoot))
-            {
-                toTry = toTry
-                    .Where(v => !FovVersionNeedsRealismCommonLib(v.Version))
-                    .ToList();
-            }
             if (toTry.Count == 0)
             {
                 return PackInstallResult.Fail(
@@ -4667,15 +4664,34 @@ namespace SptLauncherWpf.Services
                 kept.Add(entry);
             }
 
-            return ClampFovToStandaloneWhenLibAbsent(kept);
+            return RequireRealismCommonLibForFov(kept);
         }
 
-        /// FOV 5.x hard-requires RealismCommonLib, which Forge does not ship
-        /// for SPT 4.1. Do not auto-install that lib — rewrite the pack row to
-        /// standalone 4.1.0 so Sync cannot pull host 5.x bytes.
-        internal static List<RequiredModEntry> ClampFovToStandaloneWhenLibAbsent(
+        /// FOV 5.x will not load without RealismCommonLib. Keep the FOV row and
+        /// add Forge 3135 so Sync installs the library on every player client.
+        internal static List<RequiredModEntry> RequireRealismCommonLibForFov(
             List<RequiredModEntry> mods)
         {
+            foreach (var entry in mods.Where(IsFovPackEntry))
+            {
+                if (FovVersionNeedsRealismCommonLib(entry.Version))
+                {
+                    continue;
+                }
+
+                entry.Version = "5.0.1";
+                entry.DownloadUrl = null;
+                entry.DownloadKind = null;
+                entry.ClientFiles = [];
+                entry.PluginFiles = [];
+                entry.PluginFileSize = null;
+            }
+
+            if (!mods.Any(IsFovPackEntry))
+            {
+                return mods;
+            }
+
             if (mods.Any(e =>
                     IsRealismCommonLibPackEntry(e) &&
                     !LooksLikeDisabledLeftoverPackEntry(e)))
@@ -4683,14 +4699,7 @@ namespace SptLauncherWpf.Services
                 return mods;
             }
 
-            foreach (var entry in mods.Where(IsFovPackEntry))
-            {
-                if (ShouldForceFovStandalone(entry))
-                {
-                    StampFovStandaloneDownload(entry);
-                }
-            }
-
+            mods.Add(CreateRealismCommonLibPackEntry());
             return mods;
         }
 
