@@ -323,12 +323,12 @@ public class RequiredModsPackTests
         };
 
         var diff = RequiredModsPackService.Instance.Diff(pack, installed);
-        Assert.Equal(RequiredModDiffStatus.Ok, diff.Items[0].Status);
-        Assert.False(diff.NeedsSync);
+        Assert.Equal(RequiredModDiffStatus.WrongVersion, diff.Items[0].Status);
+        Assert.True(diff.NeedsSync);
     }
 
     [Fact]
-    public void Diff_newer_local_fileversion_is_not_wrong_version()
+    public void Diff_newer_local_fileversion_is_replaced()
     {
         var pack = new RequiredModsPack
         {
@@ -350,7 +350,9 @@ public class RequiredModsPackTests
         };
 
         var diff = RequiredModsPackService.Instance.Diff(pack, installed);
-        Assert.Equal(RequiredModDiffStatus.Ok, diff.Items[0].Status);
+        Assert.Equal(RequiredModDiffStatus.WrongVersion, diff.Items[0].Status);
+        Assert.Contains("2.1.0", diff.Items[0].Message);
+        Assert.Contains("2.0.1", diff.Items[0].Message);
     }
 
     [Fact]
@@ -1423,8 +1425,10 @@ public class RequiredModsPackTests
                 new RequiredModsPack { Mods = [entry] },
                 scanned);
             var item = Assert.Single(diff.Items.Where(i => i.PackEntry != null));
-            Assert.Equal(RequiredModDiffStatus.Ok, item.Status);
-            Assert.False(diff.NeedsSync);
+            Assert.Equal(RequiredModDiffStatus.WrongVersion, item.Status);
+            Assert.Contains("1.0.1", item.Message);
+            Assert.DoesNotContain("plugin DLL missing", item.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.True(diff.NeedsSync);
         }
         finally
         {
@@ -1908,12 +1912,11 @@ public class RequiredModsPackTests
             diff.Items.Where(i => i.PackEntry?.Guid == "com.fontaine.fovfix"));
         Assert.Equal(RequiredModDiffStatus.Ok, fov.Status);
         Assert.Equal("5.0.1", fov.PackEntry!.Version);
-        var lib = Assert.Single(
-            diff.Items.Where(i =>
-                i.PackEntry != null &&
-                RequiredModsPackService.IsRealismCommonLibPackEntry(i.PackEntry)));
-        Assert.Equal(RequiredModDiffStatus.Missing, lib.Status);
-        Assert.True(diff.NeedsSync);
+        Assert.DoesNotContain(
+            diff.Items,
+            i => i.PackEntry != null &&
+                 RequiredModsPackService.IsRealismCommonLibPackEntry(i.PackEntry));
+        Assert.False(diff.NeedsSync);
     }
 
     [Fact]
@@ -2113,11 +2116,10 @@ public class RequiredModsPackTests
         Assert.Equal("5.0.0", fov.PackEntry!.Version);
         Assert.True(diff.NeedsSync);
         Assert.Contains("missing", fov.Message, StringComparison.OrdinalIgnoreCase);
-        var lib = Assert.Single(
-            diff.Items.Where(i =>
-                i.PackEntry != null &&
-                RequiredModsPackService.IsRealismCommonLibPackEntry(i.PackEntry)));
-        Assert.Equal(RequiredModDiffStatus.Missing, lib.Status);
+        Assert.DoesNotContain(
+            diff.Items,
+            i => i.PackEntry != null &&
+                 RequiredModsPackService.IsRealismCommonLibPackEntry(i.PackEntry));
     }
 
     [Fact]
@@ -2133,12 +2135,10 @@ public class RequiredModsPackTests
             DownloadUrl = "/mod-pack/mirror/fontaines-fov-fix"
         };
         var canonical = RequiredModsPackService.CanonicalPackEntries([fov]);
-        var fovRow = Assert.Single(canonical, e => e.Guid == "com.fontaine.fovfix");
+        var fovRow = Assert.Single(canonical);
+        Assert.Equal("com.fontaine.fovfix", fovRow.Guid);
         Assert.Equal("5.0.0", fovRow.Version);
         Assert.Equal("/mod-pack/mirror/fontaines-fov-fix", fovRow.DownloadUrl);
-        var lib = Assert.Single(canonical, RequiredModsPackService.IsRealismCommonLibPackEntry);
-        Assert.Equal(RequiredModsPackService.RealismCommonLibForgeModId, lib.ForgeModId);
-        Assert.Equal("0.1.0", lib.Version);
 
         var already = RequiredModsPackService.CreateRealismCommonLibPackEntry();
         var fovWithLib = new RequiredModEntry
@@ -2163,9 +2163,8 @@ public class RequiredModsPackTests
             Enabled = true
         };
         var withStandalone = RequiredModsPackService.CanonicalPackEntries([standalone]);
-        Assert.Equal(2, withStandalone.Count);
-        Assert.Equal("5.0.1", withStandalone.First(e => e.Guid == "com.fontaine.fovfix").Version);
-        Assert.Single(withStandalone, RequiredModsPackService.IsRealismCommonLibPackEntry);
+        var standaloneRow = Assert.Single(withStandalone);
+        Assert.Equal("4.1.0", standaloneRow.Version);
     }
 
     [Fact]
@@ -2193,16 +2192,15 @@ public class RequiredModsPackTests
         var diff = RequiredModsPackService.Instance.Diff(
             new RequiredModsPack { Mods = [entry] },
             [local]);
-        Assert.True(diff.NeedsSync);
+        Assert.False(diff.NeedsSync);
         var fov = Assert.Single(
             diff.Items.Where(i => i.PackEntry?.Guid == "com.fontaine.fovfix"));
         Assert.Equal(RequiredModDiffStatus.Ok, fov.Status);
         Assert.Equal("5.0.1", fov.PackEntry!.Version);
-        var lib = Assert.Single(
-            diff.Items.Where(i =>
-                i.PackEntry != null &&
-                RequiredModsPackService.IsRealismCommonLibPackEntry(i.PackEntry)));
-        Assert.Equal(RequiredModDiffStatus.Missing, lib.Status);
+        Assert.DoesNotContain(
+            diff.Items,
+            i => i.PackEntry != null &&
+                 RequiredModsPackService.IsRealismCommonLibPackEntry(i.PackEntry));
     }
 
     [Fact]
@@ -2247,6 +2245,46 @@ public class RequiredModsPackTests
     }
 
     [Fact]
+    public void Diff_second_copy_of_the_same_guid_is_wrong_version()
+    {
+        var entry = new RequiredModEntry
+        {
+            Name = "Example",
+            Guid = "com.example.mod",
+            ForgeModId = 9,
+            Version = "1.2.0",
+            Enabled = true
+        };
+        var current = new InstalledModInfo
+        {
+            DisplayName = "Example",
+            Kind = InstalledModKind.Client,
+            Path = @"D:\SPT\BepInEx\plugins\Example\Example.dll",
+            IsDirectory = false,
+            IsEnabled = true,
+            ForgeGuid = "com.example.mod",
+            VersionHint = "1.2.0"
+        };
+        var older = new InstalledModInfo
+        {
+            DisplayName = "Example old",
+            Kind = InstalledModKind.Client,
+            Path = @"D:\SPT\BepInEx\plugins\Example-old\Example.dll",
+            IsDirectory = false,
+            IsEnabled = true,
+            ForgeGuid = "com.example.mod",
+            VersionHint = "1.0.0"
+        };
+        var diff = RequiredModsPackService.Instance.Diff(
+            new RequiredModsPack { Mods = [entry] },
+            [current, older]);
+        Assert.True(diff.NeedsSync);
+        var item = Assert.Single(diff.Items.Where(i => i.PackEntry?.Guid == "com.example.mod"));
+        Assert.Equal(RequiredModDiffStatus.WrongVersion, item.Status);
+        Assert.Contains("leftover", item.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void Diff_fov_410_without_realism_common_lib_is_ok()
     {
         var entry = new RequiredModEntry
@@ -2276,11 +2314,8 @@ public class RequiredModsPackTests
             diff.Items.Where(i => i.PackEntry?.Guid == "com.fontaine.fovfix"));
         Assert.Equal(RequiredModDiffStatus.WrongVersion, fov.Status);
         Assert.Equal("5.0.1", fov.PackEntry!.Version);
-        Assert.Contains(
-            diff.Items,
-            i => i.PackEntry != null &&
-                 RequiredModsPackService.IsRealismCommonLibPackEntry(i.PackEntry) &&
-                 i.Status == RequiredModDiffStatus.Missing);
+        Assert.Contains("4.1.0", fov.Message);
+        Assert.Contains("5.0.1", fov.Message);
     }
 
     [Fact]
@@ -2317,16 +2352,12 @@ public class RequiredModsPackTests
             var diff = RequiredModsPackService.Instance.Diff(
                 new RequiredModsPack { Mods = [entry] },
                 [local]);
-            Assert.True(diff.NeedsSync);
+            Assert.False(diff.NeedsSync);
             var fov = Assert.Single(
                 diff.Items.Where(i => i.PackEntry?.Guid == "com.fontaine.fovfix"));
-            Assert.Equal("5.0.1", fov.PackEntry!.Version);
-            Assert.Null(fov.PackEntry.DownloadUrl);
-            Assert.Contains(
-                diff.Items,
-                i => i.Status == RequiredModDiffStatus.Missing &&
-                     i.PackEntry != null &&
-                     RequiredModsPackService.IsRealismCommonLibPackEntry(i.PackEntry));
+            Assert.Equal("0", fov.PackEntry!.Version);
+            Assert.Equal("/mod-pack/mirror/fontaines-fov-fix", fov.PackEntry.DownloadUrl);
+            Assert.Equal(RequiredModDiffStatus.Ok, fov.Status);
         }
         finally
         {
@@ -2619,20 +2650,4 @@ public class RequiredModsPackTests
 
     private static RequiredModDiffItem Find(RequiredModsDiffResult diff, string name) =>
         diff.Items.First(i => i.PackEntry?.Name == name);
-
-    private static void AssertFovOkAndRealismCommonLibMissing(
-        RequiredModsDiffResult diff,
-        string fovGuid)
-    {
-        Assert.True(diff.NeedsSync);
-        var fov = Assert.Single(
-            diff.Items.Where(i => i.PackEntry?.Guid == fovGuid));
-        Assert.Equal(RequiredModDiffStatus.Ok, fov.Status);
-        var lib = Assert.Single(
-            diff.Items.Where(i =>
-                i.PackEntry != null &&
-                RequiredModsPackService.IsRealismCommonLibPackEntry(i.PackEntry)));
-        Assert.Equal(RequiredModDiffStatus.Missing, lib.Status);
-        Assert.True(lib.PackEntry!.CanAutoInstall);
-    }
 }

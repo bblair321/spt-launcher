@@ -618,9 +618,6 @@ namespace SptLauncherWpf.Services
             File.WriteAllBytes(path, Encoding.UTF8.GetBytes(AdaptiveTraderSafeConfig));
         }
 
-        internal const string FovStandaloneVersion = "4.1.0";
-        internal const string FovStandaloneGitHubZip =
-            "https://github.com/space-commits/SPT-FOV-Fix/releases/download/v4.1.0/Fontaine-FOV-Fix-v4.1.0-SPT-v4.1.x.zip";
         internal const int RealismCommonLibForgeModId = 3135;
         internal const string RealismCommonLibGuid = "com.fontaine.spt-realism-common-lib";
 
@@ -686,136 +683,6 @@ namespace SptLauncherWpf.Services
 
             var key = $"{entry.Slug} {entry.Name}".ToLowerInvariant();
             return key.Contains("fov-fix") || key.Contains("fovfix");
-        }
-
-        internal static bool FovVersionNeedsRealismCommonLib(string? version)
-        {
-            var v = (version ?? "").Trim();
-            return v.Length > 0 && CompareVersionRank(v, "5.0.0") >= 0;
-        }
-
-        internal static bool IsInstalledFovFix(InstalledModInfo mod)
-        {
-            if (mod.ForgeModId is 701)
-            {
-                return true;
-            }
-
-            if ((mod.ForgeGuid ?? "").Equals("com.fontaine.fovfix", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-
-            var leaf = PathMatchLeaf(mod.Path ?? "");
-            return leaf is "fovfix" or "fontainefovfix";
-        }
-
-        internal static bool HasEnabledRealismCommonLib(IEnumerable<InstalledModInfo> installed)
-        {
-            foreach (var m in installed)
-            {
-                if (!m.IsEnabled)
-                {
-                    continue;
-                }
-
-                if ((m.ForgeGuid ?? "").Equals(
-                        RealismCommonLibGuid,
-                        StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-
-                var path = (m.Path ?? "").Replace('\\', '/').ToLowerInvariant();
-                if (path.Contains("realismcommonlib") && !path.Contains(".disabled"))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        internal static bool HasEnabledRealismCommonLib(string sptRoot)
-        {
-            if (string.IsNullOrWhiteSpace(sptRoot))
-            {
-                return false;
-            }
-
-            var plugins = Path.Combine(sptRoot, "BepInEx", "plugins");
-            if (!Directory.Exists(plugins))
-            {
-                return false;
-            }
-
-            foreach (var file in Directory.EnumerateFiles(
-                         plugins,
-                         "RealismCommonLib.dll",
-                         SearchOption.AllDirectories))
-            {
-                if (file.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) &&
-                    !file.Contains(".disabled", StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        /// FOV 5.x is installed but RealismCommonLib is not — BepInEx will refuse to load it.
-        /// Sidecar `"0"` / FileVersion 1.0.0.0 used to hide a live 5.0.0 DLL.
-        internal static bool FovNeedsStandaloneFallback(
-            RequiredModEntry entry,
-            InstalledModInfo local,
-            IEnumerable<InstalledModInfo> installed)
-        {
-            if (!IsFovPackEntry(entry) || HasEnabledRealismCommonLib(installed))
-            {
-                return false;
-            }
-
-            return FovVersionNeedsRealismCommonLib(local.VersionHint) ||
-                   InstalledModsService.DllContainsAscii(local.Path, RealismCommonLibGuid);
-        }
-
-        internal static bool ShouldForceFovStandalone(RequiredModEntry entry)
-        {
-            if (!IsFovPackEntry(entry))
-            {
-                return false;
-            }
-
-            var ver = (entry.Version ?? "").Trim();
-            return string.IsNullOrWhiteSpace(ver) ||
-                   ver is "0" or "-" ||
-                   FovVersionNeedsRealismCommonLib(ver);
-        }
-
-        internal static void StampFovStandaloneDownload(RequiredModEntry entry)
-        {
-            entry.Version = FovStandaloneVersion;
-            entry.DownloadUrl = FovStandaloneGitHubZip;
-            entry.DownloadKind = "direct";
-            entry.ClientFiles = [];
-            entry.PluginFiles = [];
-            entry.PluginFileSize = null;
-        }
-
-        /// Pack may still say 5.0.1 while this client correctly runs standalone 4.1.0.
-        internal static bool FovStandaloneVersionSatisfied(
-            RequiredModEntry entry,
-            InstalledModInfo local,
-            IEnumerable<InstalledModInfo> installed)
-        {
-            if (!IsFovPackEntry(entry) || HasEnabledRealismCommonLib(installed))
-            {
-                return false;
-            }
-
-            var localVersion = (local.VersionHint ?? "").Trim();
-            return localVersion.Length > 0 && !FovVersionNeedsRealismCommonLib(localVersion);
         }
 
         /// K.M.A. - Fika (Forge 3269). Live BepInPlugin is
@@ -1214,7 +1081,6 @@ namespace SptLauncherWpf.Services
             var items = new List<RequiredModDiffItem>();
             var matchedLocal = new HashSet<InstalledModInfo>();
             var packEntries = CanonicalPackEntries(pack.Mods);
-            var packHasRealismLib = packEntries.Any(IsRealismCommonLibPackEntry);
 
             foreach (var entry in packEntries)
             {
@@ -1311,16 +1177,9 @@ namespace SptLauncherWpf.Services
                     continue;
                 }
 
-                // Host pack SHA256 is the dedicated install (live or post-strip
-                // `.dll.disabled`). Fika CRC-checks optional HUD if two clients
-                // load it, so players must match those bytes — version strings
-                // are not enough (Dynamic Maps 2.0.0 vs 1.3.0 BepInPlugin).
-                // FOV 5.x hashes must not overwrite standalone 4.1.0 while
-                // RealismCommonLib is still missing (BepInEx will not load 5.x).
-                var skipFovHostBytes = IsFovPackEntry(entry) &&
-                                       !HasEnabledRealismCommonLib(clientMods);
-                if (!skipFovHostBytes &&
-                    entry.PluginFileSize is long expectedSize and > 0 &&
+                // Host pack SHA256 is the join contract. Fika CRC-checks a GUID
+                // once any client loads it, so players must match those bytes.
+                if (entry.PluginFileSize is long expectedSize and > 0 &&
                     LocalPrimaryPluginDllLength(entry, copies) is long localSize &&
                     localSize != expectedSize)
                 {
@@ -1334,7 +1193,7 @@ namespace SptLauncherWpf.Services
                     continue;
                 }
 
-                if (!skipFovHostBytes && PluginFilesMismatch(entry, copies) is string mismatch)
+                if (PluginFilesMismatch(entry, copies) is string mismatch)
                 {
                     items.Add(new RequiredModDiffItem
                     {
@@ -1347,23 +1206,10 @@ namespace SptLauncherWpf.Services
                 }
 
                 var localVersion = (local.VersionHint ?? "").Trim();
-                if (FovNeedsStandaloneFallback(entry, local, clientMods) &&
-                    !packHasRealismLib)
-                {
-                    items.Add(new RequiredModDiffItem
-                    {
-                        Status = RequiredModDiffStatus.WrongVersion,
-                        PackEntry = entry,
-                        Installed = local,
-                        Message =
-                            $"{entry.DisplayName}: 5.x needs RealismCommonLib (not on this pack). Sync will install 4.1.0"
-                    });
-                    continue;
-                }
-
+                var packBytesMatch = PackPluginBytesMatch(entry);
                 var staleCopies = StaleLocalCopies(entry, local, copies);
                 var leftover = staleCopies.Count > 0;
-                if (!IsLocalVersionSatisfied(entry, local) || leftover)
+                if ((!packBytesMatch && !IsLocalVersionSatisfied(entry, local)) || leftover)
                 {
                     var requiredVersion = (entry.Version ?? "").Trim();
                     var message = leftover && IsLocalVersionSatisfied(entry, local)
@@ -1588,34 +1434,10 @@ namespace SptLauncherWpf.Services
 
                 try
                 {
-                    var clientMods = InstalledModsService.ScanInstalledMods(sptRoot)
-                        .Where(m => m.Kind == InstalledModKind.Client)
-                        .ToList();
-                    var copies = FindAllLocalMatches(entry, clientMods);
-                    var local = FindLocalMatch(entry, clientMods);
-                    if (local != null &&
-                        IsLocalVersionSatisfied(entry, local) &&
-                        StaleLocalCopies(entry, local, copies).Count > 0)
-                    {
-                        var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                        foreach (var copy in copies)
-                        {
-                            if (SameInstallFamily(copy, local) && IsLocalVersionSatisfied(entry, copy))
-                            {
-                                foreach (var path in KeepPaths(copy))
-                                {
-                                    keep.Add(path);
-                                }
-                            }
-                        }
-
-                        prunedCount += RemoveLocalCopies(sptRoot, entry, keep);
-                        installedCount++;
-                        continue;
-                    }
-
-                    // Replace leftover plugins (old folder vs new zip layout) before extract.
-                    TryUninstallLocalMatch(sptRoot, entry);
+                    // Drop every older copy of this GUID, including a .dll.disabled
+                    // leftover, then extract the pack zip. BepInEx loads both.
+                    var removed = RemoveLocalCopies(sptRoot, entry, keepPaths: null);
+                    prunedCount += removed;
                     var result = await InstallPackEntryAsync(entry, sptRoot, progress, cancellationToken);
                     if (result.SkippedServerOnly)
                     {
@@ -3188,18 +3010,20 @@ namespace SptLauncherWpf.Services
             }
         }
 
+        /// True when the pack published plugin hashes. Callers must already have
+        /// rejected a <see cref="PluginFilesMismatch"/>.
+        internal static bool PackPluginBytesMatch(RequiredModEntry entry) =>
+            entry.PluginFiles is { Count: > 0 };
+
         internal static bool IsLocalVersionSatisfied(RequiredModEntry entry, InstalledModInfo local)
         {
             var requiredVersion = (entry.Version ?? "").Trim();
             var localVersion = (local.VersionHint ?? "").Trim();
 
-            // Re-download only when the install is known to be *older* than the pack.
-            // Missing sidecars and DLL FileVersion ahead of the Forge tag used to
-            // look like WrongVersion forever, so every launcher open re-synced.
+            // The pack has no version to enforce. A hash, when present, is checked first.
             if (string.IsNullOrWhiteSpace(requiredVersion) ||
-                LooksLikePlaceholderVersion(requiredVersion) ||
-                string.IsNullOrWhiteSpace(localVersion) ||
-                LooksLikePlaceholderVersion(localVersion))
+                requiredVersion is "0" or "-" ||
+                LooksLikePlaceholderVersion(requiredVersion))
             {
                 return true;
             }
@@ -3211,8 +3035,20 @@ namespace SptLauncherWpf.Services
                 return true;
             }
 
-            return VersionsEqual(requiredVersion, localVersion) ||
-                   CompareVersionRank(localVersion, requiredVersion) >= 0;
+            // Sidecar "0" / "-" / missing is not the pack version. BepInEx's
+            // default FileVersion 1.0.0.0 still is: treating it as wrong made
+            // every launch re-sync mods that never stamp a sidecar.
+            if (string.IsNullOrWhiteSpace(localVersion) || localVersion is "0" or "-")
+            {
+                return false;
+            }
+
+            if (LooksLikePlaceholderVersion(localVersion))
+            {
+                return true;
+            }
+
+            return VersionsEqual(requiredVersion, localVersion);
         }
 
         internal static IEnumerable<string> EntryGuids(RequiredModEntry entry)
@@ -4664,43 +4500,7 @@ namespace SptLauncherWpf.Services
                 kept.Add(entry);
             }
 
-            return RequireRealismCommonLibForFov(kept);
-        }
-
-        /// FOV 5.x will not load without RealismCommonLib. Keep the FOV row and
-        /// add Forge 3135 so Sync installs the library on every player client.
-        internal static List<RequiredModEntry> RequireRealismCommonLibForFov(
-            List<RequiredModEntry> mods)
-        {
-            foreach (var entry in mods.Where(IsFovPackEntry))
-            {
-                if (FovVersionNeedsRealismCommonLib(entry.Version))
-                {
-                    continue;
-                }
-
-                entry.Version = "5.0.1";
-                entry.DownloadUrl = null;
-                entry.DownloadKind = null;
-                entry.ClientFiles = [];
-                entry.PluginFiles = [];
-                entry.PluginFileSize = null;
-            }
-
-            if (!mods.Any(IsFovPackEntry))
-            {
-                return mods;
-            }
-
-            if (mods.Any(e =>
-                    IsRealismCommonLibPackEntry(e) &&
-                    !LooksLikeDisabledLeftoverPackEntry(e)))
-            {
-                return mods;
-            }
-
-            mods.Add(CreateRealismCommonLibPackEntry());
-            return mods;
+            return kept;
         }
 
         internal static bool GuidTokenAgrees(string leaf, RequiredModEntry entry)
