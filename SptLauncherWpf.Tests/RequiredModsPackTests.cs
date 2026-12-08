@@ -1497,6 +1497,70 @@ public class RequiredModsPackTests
     }
 
     [Fact]
+    public void Host_plugin_bytes_are_not_treated_as_older_than_forge_tag()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "spt-host-bytes-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var dll = Path.Combine(root, "AllQuestsCheckmarks-Client.dll");
+        File.WriteAllBytes(dll, new byte[54784]);
+        var entry = new RequiredModEntry
+        {
+            Name = "All Quests Checkmarks",
+            Version = "1.4.2",
+            ForgeModId = 2025,
+            PluginFileSize = 54784,
+            PluginFiles =
+            [
+                new PluginFileIdentity
+                {
+                    Path = "BepInEx/plugins/AllQuestsCheckmarks/AllQuestsCheckmarks-Client.dll",
+                    Size = 54784,
+                    Sha256 = "abc"
+                }
+            ]
+        };
+        try
+        {
+            Assert.True(RequiredModsPackService.ExtractedBytesMatchHostIdentity(entry, [dll]));
+            Assert.False(RequiredModsPackService.HostedInstallIsOlderThanPack(entry, [dll]));
+            File.WriteAllBytes(dll, new byte[55296]);
+            Assert.False(RequiredModsPackService.ExtractedBytesMatchHostIdentity(entry, [dll]));
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { /* temp */ }
+        }
+    }
+
+    [Fact]
+    public void Reinstall_failure_does_not_repeat_the_mod_name_or_the_diff_line()
+    {
+        var detail =
+            "All Quests Checkmarks: plugin file size 55296 does not match host 54784 — Fika will hash-mismatch";
+        var line = RequiredModsPackService.FormatReinstallStillWrong(
+            "All Quests Checkmarks",
+            detail,
+            retryError: null,
+            retrySucceeded: true);
+        Assert.StartsWith("All Quests Checkmarks: plugin file size 55296", line);
+        Assert.DoesNotContain("All Quests Checkmarks: All Quests Checkmarks", line);
+        Assert.Contains("host mirror zip", line, StringComparison.OrdinalIgnoreCase);
+
+        var errors = new List<string>();
+        RequiredModsPackService.AddSyncError(errors, line);
+        RequiredModsPackService.AddSyncError(errors, detail);
+        Assert.Single(errors);
+
+        var locked = RequiredModsPackService.FormatReinstallStillWrong(
+            "Skill Distribution",
+            detailMessage: null,
+            retryError: "SkillDistribution-Client.dll is in use",
+            retrySucceeded: false);
+        Assert.Equal("Skill Distribution: SkillDistribution-Client.dll is in use", locked);
+        Assert.DoesNotContain("mirror zip", locked, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void Diff_marks_same_version_when_plugin_file_size_differs()
     {
         var root = Path.Combine(Path.GetTempPath(), "spt-size-mismatch-" + Guid.NewGuid().ToString("N"));

@@ -1392,6 +1392,63 @@ namespace SptLauncherWpf.Services
             };
         }
 
+        /// <summary>
+        /// Diff messages already start with the mod name. Prefixing again produced
+        /// "All Quests Checkmarks: All Quests Checkmarks: plugin file size…".
+        /// A successful reinstall that still mismatches is a stale host mirror,
+        /// not a locked DLL.
+        /// </summary>
+        internal static string FormatReinstallStillWrong(
+            string displayName,
+            string? detailMessage,
+            string? retryError,
+            bool retrySucceeded)
+        {
+            var name = string.IsNullOrWhiteSpace(displayName) ? "Mod" : displayName.Trim();
+            if (!retrySucceeded && !string.IsNullOrWhiteSpace(retryError))
+            {
+                var err = retryError.Trim();
+                return err.StartsWith(name + ":", StringComparison.Ordinal) ? err : $"{name}: {err}";
+            }
+
+            var reason = string.IsNullOrWhiteSpace(detailMessage)
+                ? "version still mismatch"
+                : detailMessage.Trim();
+            if (!reason.StartsWith(name + ":", StringComparison.Ordinal))
+            {
+                reason = $"{name}: {reason}";
+            }
+
+            if (reason.Contains("file size", StringComparison.OrdinalIgnoreCase) ||
+                reason.Contains("SHA256", StringComparison.OrdinalIgnoreCase) ||
+                reason.Contains("host bytes", StringComparison.OrdinalIgnoreCase))
+            {
+                return reason +
+                       " The host mirror zip does not match the published plugin bytes. Republish the pack from the server manager, then sync again.";
+            }
+
+            return reason +
+                   " Close the game if it is running, then sync again so leftover DLLs can be deleted.";
+        }
+
+        internal static void AddSyncError(List<string> errors, string? line)
+        {
+            var text = (line ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return;
+            }
+
+            if (errors.Any(existing =>
+                    existing.Equals(text, StringComparison.Ordinal) ||
+                    existing.Contains(text, StringComparison.Ordinal)))
+            {
+                return;
+            }
+
+            errors.Add(text);
+        }
+
         public async Task<RequiredModsSyncReport> SyncMissingAsync(
             RequiredModsPack pack,
             string sptRoot,
@@ -1551,9 +1608,13 @@ namespace SptLauncherWpf.Services
                                 var detail = midDiff.Items.FirstOrDefault(item =>
                                     ReferenceEquals(item.PackEntry, entry) &&
                                     item.Status is RequiredModDiffStatus.Missing or RequiredModDiffStatus.WrongVersion);
-                                errors.Add(
-                                    $"{entry.DisplayName}: {detail?.Message ?? retry.Error ?? "version still mismatch"} after reinstall. " +
-                                    "Close the game if it is running, then sync again so leftover DLLs can be deleted.");
+                                AddSyncError(
+                                    errors,
+                                    FormatReinstallStillWrong(
+                                        entry.DisplayName,
+                                        detail?.Message,
+                                        retry.Error,
+                                        retry.Success));
                             }
                             else
                             {
@@ -1619,7 +1680,7 @@ namespace SptLauncherWpf.Services
                                  or RequiredModDiffStatus.ShouldDisable)
                              .Take(5))
                 {
-                    errors.Add(item.Message);
+                    AddSyncError(errors, item.Message);
                 }
             }
             else if (after.ManualFixCount > 0)
@@ -1731,10 +1792,61 @@ namespace SptLauncherWpf.Services
             }
         }
 
+        /// Host plugin size/SHA256 is the Fika join contract. A newer Forge tag
+        /// on the pack (1.4.2 while the host DLL is still the previous build)
+        /// must not replace that zip.
+        internal static bool ExtractedBytesMatchHostIdentity(
+            RequiredModEntry entry,
+            IReadOnlyList<string> extractedFiles)
+        {
+            var identities = (entry.PluginFiles ?? [])
+                .Where(f => !string.IsNullOrWhiteSpace(f.Path) &&
+                            (f.Path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
+                             f.Path.EndsWith(".cfg", StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+            if (identities.Count == 0)
+            {
+                var expected = entry.PluginFileSize ?? 0;
+                if (expected <= 0)
+                {
+                    return false;
+                }
+
+                var dll = extractedFiles.FirstOrDefault(p =>
+                    p.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) &&
+                    File.Exists(p));
+                return dll != null && new FileInfo(dll).Length == expected;
+            }
+
+            foreach (var file in identities)
+            {
+                var name = Path.GetFileName((file.Path ?? "").Replace('/', Path.DirectorySeparatorChar));
+                var match = extractedFiles.FirstOrDefault(p =>
+                    File.Exists(p) &&
+                    Path.GetFileName(p).Equals(name, StringComparison.OrdinalIgnoreCase));
+                if (match == null)
+                {
+                    return false;
+                }
+
+                if (file.Size > 0 && new FileInfo(match).Length != file.Size)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         internal static bool HostedInstallIsOlderThanPack(
             RequiredModEntry entry,
             IReadOnlyList<string> extractedFiles)
         {
+            if (ExtractedBytesMatchHostIdentity(entry, extractedFiles))
+            {
+                return false;
+            }
+
             var packVersion = (entry.Version ?? "").Trim();
             if (string.IsNullOrWhiteSpace(packVersion) || LooksLikePlaceholderVersion(packVersion))
             {
@@ -2186,6 +2298,13 @@ namespace SptLauncherWpf.Services
                 }
 
                 return PackInstallResult.Fail(report.Message);
+            }
+
+            if ((entry.PluginFiles is { Count: > 0 } || entry.PluginFileSize is > 0) &&
+                !ExtractedBytesMatchHostIdentity(entry, report.ExtractedFiles))
+            {
+                return PackInstallResult.Fail(
+                    $"{entry.DisplayName}: host mirror bytes do not match the published plugin size. Republish the pack from the server manager, then sync again.");
             }
 
             if (CanResolveForge(entry) &&
