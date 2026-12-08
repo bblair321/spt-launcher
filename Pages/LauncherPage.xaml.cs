@@ -3855,6 +3855,7 @@ namespace SptLauncherWpf.Pages
                 detail =
                     $"{diff.MissingCount} missing, {diff.WrongVersionCount} wrong version" +
                     (diff.ShouldDisableCount > 0 ? $", {diff.ShouldDisableCount} disable" : "") +
+                    (diff.ExtraCount > 0 ? $", {diff.ExtraCount} not in pack" : "") +
                     (diff.ManualFixCount > 0 ? $", {diff.ManualFixCount} manual" : "");
                 color = "#F59E0B";
             }
@@ -3979,12 +3980,15 @@ namespace SptLauncherWpf.Pages
                 var missing = preview?.MissingCount ?? 0;
                 var wrong = preview?.WrongVersionCount ?? 0;
                 var disable = preview?.ShouldDisableCount ?? 0;
+                var extra = preview?.ExtraCount ?? 0;
                 var msg =
                     "Install missing / wrong-version client mods from the pack into BepInEx?\n\n" +
-                    $"Missing: {missing}\nWrong version: {wrong}\nDisable (off on server): {disable}\n\n" +
-                    "Older copies of those mods are deleted first so leftover DLLs are not left behind.\n" +
+                    $"Missing: {missing}\nWrong version: {wrong}\nDisable (off on server): {disable}\n" +
+                    $"Remove (not in the pack): {extra}\n\n" +
+                    "Older copies of pack mods are deleted first so leftover DLLs are not left behind.\n" +
+                    "Client mods that are not in the server pack are deleted. SPT, Fika, and Configuration Manager stay.\n" +
                     "Mods disabled on the server are renamed with .disabled on this PC.\n" +
-                    "Server-only packages are skipped. Extra local mods that are not in the pack are left alone.";
+                    "Server-only packages are skipped.";
                 var result = System.Windows.MessageBox.Show(
                     msg,
                     "Sync server mods",
@@ -4084,9 +4088,12 @@ namespace SptLauncherWpf.Pages
                 var disableBit = diff.ShouldDisableCount > 0
                     ? $" · {diff.ShouldDisableCount} to disable"
                     : "";
+                var extraBit = diff.ExtraCount > 0
+                    ? $" · {diff.ExtraCount} not in pack"
+                    : "";
                 var choice = System.Windows.MessageBox.Show(
-                    "Required client mods are missing, the wrong version, or disabled on the server.\n\n" +
-                    $"{diff.MissingCount} missing · {diff.WrongVersionCount} wrong version{disableBit}\n\n" +
+                    "Required client mods are missing, the wrong version, disabled on the server, or no longer in the pack.\n\n" +
+                    $"{diff.MissingCount} missing · {diff.WrongVersionCount} wrong version{disableBit}{extraBit}\n\n" +
                     "Yes = Sync now\nNo = Launch anyway\nCancel = stay here",
                     "Required mods",
                     MessageBoxButton.YesNoCancel,

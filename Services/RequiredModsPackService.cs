@@ -1218,6 +1218,10 @@ namespace SptLauncherWpf.Services
                 }
 
                 var local = FindLocalMatch(entry, clientMods) ?? copies.FirstOrDefault();
+                if (local != null)
+                {
+                    matchedLocal.Add(local);
+                }
                 // HUD / player-only plugins are `.disabled` on dedicated headless
                 // so Fika CRC does not require them of the host client. Player
                 // PCs still need those zips (FOV Fix, NVGs, Dynamic Maps, …).
@@ -1375,13 +1379,21 @@ namespace SptLauncherWpf.Services
                 });
             }
 
+            var fovNeedsRealismLib = InstalledFovRequiresRealismLib(clientMods);
             foreach (var local in clientMods.Where(m => !matchedLocal.Contains(m)))
             {
+                if (IsPreservedUnpackedClientMod(local) ||
+                    ExtraFolderHoldsMatchedPlugin(local, matchedLocal) ||
+                    (fovNeedsRealismLib && IsInstalledRealismCommonLib(local)))
+                {
+                    continue;
+                }
+
                 items.Add(new RequiredModDiffItem
                 {
                     Status = RequiredModDiffStatus.Extra,
                     Installed = local,
-                    Message = $"{local.DisplayName} — installed, not required by pack"
+                    Message = $"{local.DisplayName} — not in the server pack; sync will delete it"
                 });
             }
 
@@ -1466,8 +1478,13 @@ namespace SptLauncherWpf.Services
                 .Where(i => i.PackEntry != null && !LooksLikeDisabledLeftoverPackEntry(i.PackEntry))
                 .Select(i => i.PackEntry!)
                 .ToList();
+            var toRemove = before.Items
+                .Where(i => i.Status == RequiredModDiffStatus.Extra)
+                .Where(i => i.Installed != null && !IsPreservedUnpackedClientMod(i.Installed))
+                .Select(i => i.Installed!)
+                .ToList();
 
-            if (toSync.Count == 0 && toDisable.Count == 0)
+            if (toSync.Count == 0 && toDisable.Count == 0 && toRemove.Count == 0)
             {
                 return new RequiredModsSyncReport
                 {
@@ -1483,8 +1500,10 @@ namespace SptLauncherWpf.Services
             var installedCount = 0;
             var disabledCount = 0;
             var prunedCount = 0;
+            var removedOldCount = 0;
             var skippedServerOnly = 0;
             var failed = 0;
+            var workTotal = toDisable.Count + toRemove.Count + toSync.Count;
 
             for (var i = 0; i < toDisable.Count; i++)
             {
@@ -1493,7 +1512,7 @@ namespace SptLauncherWpf.Services
                 progress?.Report(new RequiredModsSyncProgress
                 {
                     Current = i + 1,
-                    Total = toDisable.Count + toSync.Count,
+                    Total = workTotal,
                     Message = $"Disabling {item.PackEntry?.DisplayName ?? item.Installed!.DisplayName}…"
                 });
                 try
@@ -1508,15 +1527,48 @@ namespace SptLauncherWpf.Services
                 }
             }
 
+            for (var i = 0; i < toRemove.Count; i++)
+            {
+                var extra = toRemove[i];
+                cancellationToken.ThrowIfCancellationRequested();
+                progress?.Report(new RequiredModsSyncProgress
+                {
+                    Current = toDisable.Count + i + 1,
+                    Total = workTotal,
+                    Message = $"Removing {extra.DisplayName} (not in the server pack)…"
+                });
+                try
+                {
+                    InstalledModsService.Uninstall(extra);
+                    removedOldCount++;
+                }
+                catch (Exception ex)
+                {
+                    failed++;
+                    errors.Add($"{extra.DisplayName}: could not delete old client mod ({ex.Message})");
+                }
+            }
+
+            if (removedOldCount > 0)
+            {
+                var afterRemoval = Diff(pack, InstalledModsService.ScanInstalledMods(sptRoot));
+                toSync = afterRemoval.Items
+                    .Where(i => i.Status is RequiredModDiffStatus.Missing or RequiredModDiffStatus.WrongVersion)
+                    .Where(i => i.PackEntry != null && !LooksLikeDisabledLeftoverPackEntry(i.PackEntry))
+                    .Select(i => i.PackEntry!)
+                    .ToList();
+                workTotal = toDisable.Count + toRemove.Count + toSync.Count;
+            }
+
             for (var i = 0; i < toSync.Count; i++)
             {
                 var entry = toSync[i];
                 cancellationToken.ThrowIfCancellationRequested();
                 progress?.Report(new RequiredModsSyncProgress
                 {
-                    Current = toDisable.Count + i + 1,
-                    Total = toDisable.Count + toSync.Count,
-                    Message = $"Syncing {entry.DisplayName} ({toDisable.Count + i + 1}/{toDisable.Count + toSync.Count})…"
+                    Current = toDisable.Count + toRemove.Count + i + 1,
+                    Total = workTotal,
+                    Message = $"Syncing {entry.DisplayName} ({toDisable.Count + toRemove.Count + i + 1}/{workTotal})…"
                 });
 
                 try
@@ -1659,6 +1711,11 @@ namespace SptLauncherWpf.Services
                 parts.Add($"removed {prunedCount} leftover cop{(prunedCount == 1 ? "y" : "ies")}");
             }
 
+            if (removedOldCount > 0)
+            {
+                parts.Add($"deleted {removedOldCount} old client mod{(removedOldCount == 1 ? "" : "s")}");
+            }
+
             if (skippedServerOnly > 0)
             {
                 parts.Add($"skipped {skippedServerOnly} server-only");
@@ -1673,11 +1730,13 @@ namespace SptLauncherWpf.Services
             {
                 parts.Add(
                     $"still missing {after.MissingCount}, wrong version {after.WrongVersionCount}" +
-                    (after.ShouldDisableCount > 0 ? $", disable {after.ShouldDisableCount}" : ""));
+                    (after.ShouldDisableCount > 0 ? $", disable {after.ShouldDisableCount}" : "") +
+                    (after.ExtraCount > 0 ? $", {after.ExtraCount} not in pack" : ""));
                 foreach (var item in after.Items
                              .Where(i => i.Status is RequiredModDiffStatus.Missing
                                  or RequiredModDiffStatus.WrongVersion
-                                 or RequiredModDiffStatus.ShouldDisable)
+                                 or RequiredModDiffStatus.ShouldDisable
+                                 or RequiredModDiffStatus.Extra)
                              .Take(5))
                 {
                     AddSyncError(errors, item.Message);
@@ -3440,10 +3499,140 @@ namespace SptLauncherWpf.Services
                 or "fikaserver"
                 or "fikadedicated"
                 or "fikaheadless"
+                or "spt"
                 or "sptcore"
                 or "sptcustom"
                 or "sptsingleplayer"
-                or "sptreflection";
+                or "sptreflection"
+                or "configurationmanager";
+        }
+
+        /// <summary>
+        /// Mods that are not in the server pack get deleted on sync. SPT, Fika,
+        /// and BepInEx Configuration Manager stay even when the pack omits them.
+        /// </summary>
+        internal static bool ExtraFolderHoldsMatchedPlugin(
+            InstalledModInfo extra,
+            IEnumerable<InstalledModInfo> matched)
+        {
+            if (!extra.IsDirectory || string.IsNullOrWhiteSpace(extra.Path))
+            {
+                return false;
+            }
+
+            var prefix = extra.Path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+            foreach (var mod in matched)
+            {
+                if (ReferenceEquals(mod, extra))
+                {
+                    continue;
+                }
+
+                foreach (var path in mod.AllPaths)
+                {
+                    if (!string.IsNullOrWhiteSpace(path) &&
+                        path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        internal static bool IsInstalledRealismCommonLib(InstalledModInfo mod)
+        {
+            if ((mod.ForgeGuid ?? "").Equals(RealismCommonLibGuid, StringComparison.OrdinalIgnoreCase) ||
+                mod.ForgeModId == RealismCommonLibForgeModId)
+            {
+                return true;
+            }
+
+            var path = (mod.Path ?? "").Replace('\\', '/');
+            return path.Contains("realismcommon", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool InstalledFovRequiresRealismLib(IEnumerable<InstalledModInfo> installed)
+        {
+            foreach (var mod in installed)
+            {
+                if (!mod.IsEnabled)
+                {
+                    continue;
+                }
+
+                var guid = (mod.ForgeGuid ?? "").Trim();
+                var leaf = PathMatchLeaf(mod.Path ?? "");
+                var isFov = guid.Equals("com.fontaine.fovfix", StringComparison.OrdinalIgnoreCase)
+                    || leaf is "fovfix" or "fontainefovfix";
+                if (!isFov || LooksLikePlaceholderVersion(mod.VersionHint))
+                {
+                    continue;
+                }
+
+                if (CompareVersionRank(mod.VersionHint ?? "", "5.0.0") >= 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        internal static bool IsPreservedUnpackedClientMod(InstalledModInfo mod)
+        {
+            var paths = mod.AllPaths.Count > 0
+                ? mod.AllPaths
+                : new[] { mod.Path };
+            foreach (var path in paths)
+            {
+                if (string.IsNullOrWhiteSpace(path))
+                {
+                    continue;
+                }
+
+                if (IsProtectedCorePluginPath(path) || PathLivesInPreservedPluginFolder(path))
+                {
+                    return true;
+                }
+            }
+
+            var guid = (mod.ForgeGuid ?? "").Trim();
+            return guid.StartsWith("com.spt.", StringComparison.OrdinalIgnoreCase)
+                || guid.StartsWith("com.fika.", StringComparison.OrdinalIgnoreCase)
+                || guid.Equals(
+                    "com.bepis.bepinex.configurationmanager",
+                    StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool PathLivesInPreservedPluginFolder(string path)
+        {
+            var parts = path.Split(
+                new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+                StringSplitOptions.RemoveEmptyEntries);
+            for (var i = 0; i < parts.Length; i++)
+            {
+                if (PathMatchLeaf(parts[i]) is not "plugins" || i + 1 >= parts.Length)
+                {
+                    continue;
+                }
+
+                var child = parts[i + 1];
+                var leaf = PathMatchLeaf(child);
+                if (leaf is "spt" or "fika" or "configurationmanager")
+                {
+                    return true;
+                }
+
+                if (IsFikaOrSptCoreFileName(child))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         internal static bool IsFikaOrSptCoreFileName(string? fileName)

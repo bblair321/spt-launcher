@@ -2512,6 +2512,101 @@ public class RequiredModsPackTests
         }
     }
 
+    [Fact]
+    public async Task Sync_deletes_client_mods_that_left_the_pack_and_keeps_cores()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "spt-sync-extra-" + Guid.NewGuid().ToString("N"));
+        var plugins = Path.Combine(root, "BepInEx", "plugins");
+        var kept = Path.Combine(plugins, "KeptMod");
+        var oldMod = Path.Combine(plugins, "Kaeno-TraderScrolling");
+        var oldDisabled = Path.Combine(plugins, "OldHud.disabled");
+        var spt = Path.Combine(plugins, "spt");
+        var fika = Path.Combine(plugins, "Fika");
+        Directory.CreateDirectory(kept);
+        Directory.CreateDirectory(oldMod);
+        Directory.CreateDirectory(oldDisabled);
+        Directory.CreateDirectory(spt);
+        Directory.CreateDirectory(fika);
+        File.WriteAllBytes(Path.Combine(kept, "Kept.dll"), [1, 2, 3, 4]);
+        File.WriteAllBytes(Path.Combine(oldMod, "TraderScrolling.dll"), [9]);
+        File.WriteAllBytes(Path.Combine(oldDisabled, "OldHud.dll.disabled"), [8]);
+        File.WriteAllBytes(Path.Combine(spt, "spt-core.dll"), [1]);
+        File.WriteAllBytes(Path.Combine(spt, "spt-debugging.dll"), [2]);
+        File.WriteAllBytes(Path.Combine(fika, "Fika.Core.dll"), [3]);
+        File.WriteAllBytes(Path.Combine(plugins, "ConfigurationManager.dll"), [4]);
+        ForgeModMarker.Write(kept, isDirectory: true, new ForgeModMarker
+        {
+            Guid = "com.test.kept",
+            Name = "Kept Mod",
+            Slug = "kept-mod",
+            Version = "1.0.0"
+        });
+
+        Assert.False(RequiredModsPackService.PathLivesInPreservedPluginFolder(
+            Path.Combine(root, "BepInEx", "plugins", "Kaeno-TraderScrolling")));
+        Assert.True(RequiredModsPackService.PathLivesInPreservedPluginFolder(
+            Path.Combine(spt, "spt-debugging.dll")));
+
+        var pack = new RequiredModsPack
+        {
+            Mods =
+            [
+                new RequiredModEntry
+                {
+                    Name = "Kept Mod",
+                    Slug = "kept-mod",
+                    Guid = "com.test.kept",
+                    Version = "1.0.0",
+                    Enabled = true,
+                    ClientFiles = ["BepInEx/plugins/KeptMod/Kept.dll"]
+                }
+            ]
+        };
+
+        try
+        {
+            var before = RequiredModsPackService.Instance.Diff(
+                pack,
+                InstalledModsService.ScanInstalledMods(root));
+            Assert.True(before.NeedsSync);
+            Assert.Contains(before.Items, i =>
+                i.Status == RequiredModDiffStatus.Extra &&
+                i.Installed?.DisplayName == "Kaeno-TraderScrolling");
+            Assert.Contains(before.Items, i =>
+                i.Status == RequiredModDiffStatus.Extra &&
+                i.Installed?.Path.Contains("OldHud", StringComparison.OrdinalIgnoreCase) == true);
+            Assert.DoesNotContain(before.Items, i =>
+            {
+                if (i.Status != RequiredModDiffStatus.Extra || i.Installed == null)
+                {
+                    return false;
+                }
+
+                var name = Path.GetFileName(i.Installed.Path.TrimEnd(
+                    Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                return name.Equals("spt", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("Fika", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("ConfigurationManager.dll", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("spt-debugging.dll", StringComparison.OrdinalIgnoreCase);
+            });
+
+            var report = await RequiredModsPackService.Instance.SyncMissingAsync(pack, root);
+            Assert.True(report.Success, report.Message);
+            Assert.False(Directory.Exists(oldMod));
+            Assert.False(Directory.Exists(oldDisabled));
+            Assert.True(File.Exists(Path.Combine(spt, "spt-core.dll")));
+            Assert.True(File.Exists(Path.Combine(spt, "spt-debugging.dll")));
+            Assert.True(File.Exists(Path.Combine(fika, "Fika.Core.dll")));
+            Assert.True(File.Exists(Path.Combine(plugins, "ConfigurationManager.dll")));
+            Assert.True(File.Exists(Path.Combine(kept, "Kept.dll")));
+            Assert.False(report.DiffAfter?.NeedsSync);
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { /* temp */ }
+        }
+    }
+
     private static RequiredModDiffItem Find(RequiredModsDiffResult diff, string name) =>
         diff.Items.First(i => i.PackEntry?.Name == name);
 

@@ -147,7 +147,8 @@ namespace SptLauncherWpf.Services
         public int ManualFixCount => Items.Count(i => i.Status == RequiredModDiffStatus.ManualFix);
         public int ExtraCount => Items.Count(i => i.Status == RequiredModDiffStatus.Extra);
 
-        public bool NeedsSync => MissingCount > 0 || WrongVersionCount > 0 || ShouldDisableCount > 0;
+        public bool NeedsSync =>
+            MissingCount > 0 || WrongVersionCount > 0 || ShouldDisableCount > 0 || ExtraCount > 0;
         public bool IsReady => !NeedsSync && ManualFixCount == 0;
         public bool HasBlockingIssues => NeedsSync;
     }
