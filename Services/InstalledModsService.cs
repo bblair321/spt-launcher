@@ -611,6 +611,14 @@ namespace SptLauncherWpf.Services
         static bool MarkersAreSameMod(string folderPath, string dllPath)
         {
             var folder = ForgeModMarker.TryRead(folderPath, isDirectory: true);
+            // Sync can stamp a nested mod onto the parent folder (BodyDrag's
+            // marker on KeepMeAlive/). That stamp does not make the DLL part
+            // of the parent mod.
+            if (folder != null && !MarkerBelongsToInstall(folder, folderPath))
+            {
+                folder = null;
+            }
+
             var dll = ForgeModMarker.TryRead(dllPath, isDirectory: false);
             if (folder == null || dll == null)
             {

@@ -1297,6 +1297,61 @@ public class RequiredModsPackTests
     }
 
     [Fact]
+    public void BodyDrag_nested_with_matching_bytes_is_ok()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "spt-bodydrag-hash-" + Guid.NewGuid().ToString("N"));
+        var dir = Path.Combine(root, "BepInEx", "plugins", "KeepMeAlive");
+        Directory.CreateDirectory(dir);
+        var dll = Path.Combine(dir, "KMABodyDrag.dll");
+        File.WriteAllBytes(dll, "bodydrag-bytes"u8.ToArray());
+        var sha = RequiredModsPackService.Sha256Hex(dll);
+        var body = """
+            {"forgeModId":3308,"guid":"com.keepmealive.bodydrag","slug":"kma-bodydrag","name":"KeepMeAlive BodyDrag","version":"1.2.1"}
+            """;
+        var kma = """
+            {"forgeModId":3269,"guid":"com.keepmealive.fika","slug":"kma-fika","name":"K.M.A. - Fika","version":"1.2.1"}
+            """;
+        File.WriteAllText(Path.Combine(dir, ".forge-mod.json"), body);
+        File.WriteAllText(Path.Combine(dir, "KMABodyDrag.dll.forge-mod.json"), body);
+        File.WriteAllText(Path.Combine(dir, "KeepMeAlive.dll"), "kma-bytes");
+        File.WriteAllText(Path.Combine(dir, "KeepMeAlive.dll.forge-mod.json"), kma);
+        try
+        {
+            var entry = new RequiredModEntry
+            {
+                Name = "KeepMeAlive BodyDrag",
+                Slug = "kma-bodydrag",
+                Guid = "com.keepmealive.bodydrag",
+                ForgeModId = 3308,
+                Version = "1.2.1",
+                Enabled = true,
+                ClientFiles = ["BepInEx/plugins/KeepMeAlive/KMABodyDrag.dll"],
+                PluginFileSize = new FileInfo(dll).Length,
+                PluginFiles =
+                [
+                    new PluginFileIdentity
+                    {
+                        Path = "BepInEx/plugins/KeepMeAlive/KMABodyDrag.dll",
+                        Size = new FileInfo(dll).Length,
+                        Sha256 = sha
+                    }
+                ]
+            };
+            var scanned = InstalledModsService.ScanInstalledMods(root);
+            var diff = RequiredModsPackService.Instance.Diff(
+                new RequiredModsPack { Mods = [entry] },
+                scanned);
+            var item = Assert.Single(diff.Items.Where(i => i.PackEntry != null));
+            Assert.Equal(RequiredModDiffStatus.Ok, item.Status);
+            Assert.False(diff.NeedsSync);
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
     public void BodyDrag_does_not_match_keepmealive_folder()
     {
         var entry = new RequiredModEntry
