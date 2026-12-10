@@ -1206,10 +1206,19 @@ namespace SptLauncherWpf.Services
                 }
 
                 var localVersion = (local.VersionHint ?? "").Trim();
-                var packBytesMatch = PackPluginBytesMatch(entry);
                 var staleCopies = StaleLocalCopies(entry, local, copies);
                 var leftover = staleCopies.Count > 0;
-                if ((!packBytesMatch && !IsLocalVersionSatisfied(entry, local)) || leftover)
+                // Matching host bytes are the Fika join contract. A missing or
+                // placeholder local version must not re-sync every launch. A real
+                // older label still has to be shown: BattlePass 0.5.0 kept the
+                // previous client DLL hash, so a 0.4.0 sidecar was told OK.
+                var hashesPublished = PackPluginBytesMatch(entry);
+                var realLocalVersion = !string.IsNullOrWhiteSpace(localVersion)
+                    && localVersion is not "0" and not "-"
+                    && !LooksLikePlaceholderVersion(localVersion);
+                var versionBehind = !IsLocalVersionSatisfied(entry, local)
+                    && (!hashesPublished || realLocalVersion);
+                if (versionBehind || leftover)
                 {
                     var requiredVersion = (entry.Version ?? "").Trim();
                     var message = leftover && IsLocalVersionSatisfied(entry, local)

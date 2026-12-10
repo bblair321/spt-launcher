@@ -676,11 +676,32 @@ namespace SptLauncherWpf.Services
 
         internal static string? PreferReportedVersion(string? reported, string? path)
         {
-            if (!IsUnusableSidecarVersion(reported))
+            var fromDisk = ReadInstalledVersion(path);
+            if (IsUnusableSidecarVersion(reported))
             {
-                return reported!.Trim();
+                return fromDisk;
             }
 
+            var sidecar = reported!.Trim();
+            if (IsUnusableSidecarVersion(fromDisk) ||
+                RequiredModsPackService.LooksLikePlaceholderVersion(fromDisk))
+            {
+                return sidecar;
+            }
+
+            // A leftover sidecar (BattlePass 0.4.0) must not hide the DLL the
+            // server just shipped (0.5.0). Default FileVersion 1.0.0.0 is ignored above.
+            if (RequiredModsPackService.CompareVersionRank(fromDisk!, sidecar) > 0 &&
+                !RequiredModsPackService.LooksLikePlaceholderVersion(sidecar))
+            {
+                return fromDisk;
+            }
+
+            return sidecar;
+        }
+
+        static string? ReadInstalledVersion(string? path)
+        {
             if (string.IsNullOrWhiteSpace(path))
             {
                 return null;

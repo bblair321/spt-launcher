@@ -1818,6 +1818,70 @@ public class RequiredModsPackTests
     }
 
     [Fact]
+    public void Diff_stale_version_is_wrong_even_when_plugin_hash_matches()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "spt-bp-ver-" + Guid.NewGuid().ToString("N"));
+        var folder = Path.Combine(root, "BepInEx", "plugins", "com.bblai.battlepass");
+        Directory.CreateDirectory(folder);
+        var dll = Path.Combine(folder, "SptBattlePass.Client.dll");
+        var bytes = Enumerable.Repeat((byte)7, 256).ToArray();
+        File.WriteAllBytes(dll, bytes);
+        var hostHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+        try
+        {
+            var pack = new RequiredModsPack
+            {
+                Mods =
+                [
+                    new RequiredModEntry
+                    {
+                        Name = "Tarkov Battlepass",
+                        Slug = "tarkov-battlepass",
+                        Guid = "com.bblai.battlepass",
+                        Version = "0.5.0",
+                        DownloadUrl = "https://blairsworkshop.com/api/mods/tarkov-battlepass",
+                        DownloadKind = "blairsWorkshopJson",
+                        PluginFileSize = bytes.Length,
+                        ClientFiles = ["BepInEx/plugins/com.bblai.battlepass/SptBattlePass.Client.dll"],
+                        PluginFiles =
+                        [
+                            new PluginFileIdentity
+                            {
+                                Path = "BepInEx/plugins/com.bblai.battlepass/SptBattlePass.Client.dll",
+                                Size = bytes.Length,
+                                Sha256 = hostHash
+                            }
+                        ]
+                    }
+                ]
+            };
+            var installed = new List<InstalledModInfo>
+            {
+                new()
+                {
+                    DisplayName = "Tarkov Battlepass",
+                    Kind = InstalledModKind.Client,
+                    Path = folder,
+                    IsDirectory = true,
+                    ForgeGuid = "com.bblai.battlepass",
+                    VersionHint = "0.4.0"
+                }
+            };
+
+            var diff = RequiredModsPackService.Instance.Diff(pack, installed);
+            var item = Assert.Single(diff.Items.Where(i => i.PackEntry != null));
+            Assert.Equal(RequiredModDiffStatus.WrongVersion, item.Status);
+            Assert.Contains("0.4.0", item.Message);
+            Assert.Contains("0.5.0", item.Message);
+            Assert.True(diff.NeedsSync);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Diff_players_only_checkmarks_flags_host_hash_mismatch()
     {
         var root = Path.Combine(Path.GetTempPath(), "spt-checkmarks-hash-" + Guid.NewGuid().ToString("N"));
