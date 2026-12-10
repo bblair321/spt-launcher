@@ -1212,6 +1212,8 @@ namespace SptLauncherWpf.Services
                 // placeholder local version must not re-sync every launch. A real
                 // older label still has to be shown: BattlePass 0.5.0 kept the
                 // previous client DLL hash, so a 0.4.0 sidecar was told OK.
+                // A newer local build (Trader Scrolling 4.1.0 vs pack 4.0.0) is
+                // already satisfied — reinstalling cannot land the older tag.
                 var hashesPublished = PackPluginBytesMatch(entry);
                 var realLocalVersion = !string.IsNullOrWhiteSpace(localVersion)
                     && localVersion is not "0" and not "-"
@@ -1309,8 +1311,35 @@ namespace SptLauncherWpf.Services
                        " The host mirror zip does not match the published plugin bytes. Republish the pack from the server manager, then sync again.";
             }
 
+            if (LocalVersionIsNewerThanPack(reason))
+            {
+                return reason +
+                       " The installed build is newer than the pack tag, so it was left in place.";
+            }
+
             return reason +
                    " Close the game if it is running, then sync again so leftover DLLs can be deleted.";
+        }
+
+        internal static bool LocalVersionIsNewerThanPack(string? message)
+        {
+            var text = message ?? "";
+            var haveAt = text.IndexOf("have ", StringComparison.OrdinalIgnoreCase);
+            var needAt = text.IndexOf(", need ", StringComparison.OrdinalIgnoreCase);
+            if (haveAt < 0 || needAt <= haveAt)
+            {
+                return false;
+            }
+
+            var have = text[(haveAt + "have ".Length)..needAt].Trim();
+            var need = text[(needAt + ", need ".Length)..].Trim();
+            var stop = need.IndexOf(' ');
+            if (stop > 0)
+            {
+                need = need[..stop];
+            }
+
+            return CompareVersionRank(have, need) > 0;
         }
 
         internal static void AddSyncError(List<string> errors, string? line)
@@ -3057,7 +3086,11 @@ namespace SptLauncherWpf.Services
                 return true;
             }
 
-            return VersionsEqual(requiredVersion, localVersion);
+            // Pack tags lag the DLL (CommonLib 3.0.0 vs 3.0.7, Trader Scrolling
+            // 4.0.0 vs 4.1.0). Downgrading deletes the newer plugin and the next
+            // check still reads the newer version.
+            return VersionsEqual(requiredVersion, localVersion)
+                || CompareVersionRank(localVersion, requiredVersion) > 0;
         }
 
         internal static IEnumerable<string> EntryGuids(RequiredModEntry entry)

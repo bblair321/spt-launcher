@@ -328,31 +328,43 @@ public class RequiredModsPackTests
     }
 
     [Fact]
-    public void Diff_newer_local_fileversion_is_replaced()
+    public void Diff_newer_local_fileversion_is_not_downgraded()
     {
         var pack = new RequiredModsPack
         {
             Mods =
             [
-                new RequiredModEntry { Name = "X", ForgeModId = 1, Version = "2.0.1" }
+                new RequiredModEntry { Name = "Kaeno-TraderScrolling", ForgeModId = 1, Version = "4.0.0" },
+                new RequiredModEntry { Name = "WTT - CommonLib", ForgeModId = 2, Version = "3.0.0" }
             ]
         };
         var installed = new List<InstalledModInfo>
         {
             new()
             {
-                DisplayName = "X",
+                DisplayName = "Kaeno-TraderScrolling",
                 Kind = InstalledModKind.Client,
-                Path = @"C:\SPT\BepInEx\plugins\X",
+                Path = @"C:\SPT\BepInEx\plugins\Kaeno-TraderScrolling",
                 ForgeModId = 1,
-                VersionHint = "2.1.0"
+                VersionHint = "4.1.0"
+            },
+            new()
+            {
+                DisplayName = "WTT - CommonLib",
+                Kind = InstalledModKind.Client,
+                Path = @"C:\SPT\BepInEx\plugins\WTT-ClientCommonLib",
+                ForgeModId = 2,
+                VersionHint = "3.0.7"
             }
         };
 
         var diff = RequiredModsPackService.Instance.Diff(pack, installed);
-        Assert.Equal(RequiredModDiffStatus.WrongVersion, diff.Items[0].Status);
-        Assert.Contains("2.1.0", diff.Items[0].Message);
-        Assert.Contains("2.0.1", diff.Items[0].Message);
+        Assert.False(diff.NeedsSync);
+        Assert.All(
+            diff.Items.Where(i => i.PackEntry != null),
+            i => Assert.Equal(RequiredModDiffStatus.Ok, i.Status));
+        Assert.True(RequiredModsPackService.LocalVersionIsNewerThanPack(
+            "Kaeno-TraderScrolling: have 4.1.0, need 4.0.0"));
     }
 
     [Fact]
