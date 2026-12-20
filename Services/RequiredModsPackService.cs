@@ -2718,6 +2718,9 @@ namespace SptLauncherWpf.Services
 
             return entry.ClientFiles
                 .Where(f => !string.IsNullOrWhiteSpace(f))
+                .Where(f => !f.Replace('\\', '/').Contains(
+                    "EscapeFromTarkov_Data/Managed/",
+                    StringComparison.OrdinalIgnoreCase))
                 .Select(f => Path.GetFileName(f.Replace('/', Path.DirectorySeparatorChar)))
                 .Where(n => n.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
                 .Distinct(StringComparer.OrdinalIgnoreCase)

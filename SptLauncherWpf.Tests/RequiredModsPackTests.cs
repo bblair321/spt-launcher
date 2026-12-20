@@ -422,6 +422,26 @@ public class RequiredModsPackTests
     }
 
     [Fact]
+    public void PackPluginDllFileNames_ignores_dynamic_maps_managed_dlls()
+    {
+        var entry = new RequiredModEntry
+        {
+            Name = "Dynamic Maps",
+            Slug = "dynamic-maps",
+            ClientFiles =
+            [
+                "BepInEx/plugins/mpstark-dynamicmaps/DynamicMaps.dll",
+                "EscapeFromTarkov_Data/Managed/Unity.VectorGraphics.dll",
+                "EscapeFromTarkov_Data/Managed/Unity.InternalAPIEngineBridge.003.dll"
+            ]
+        };
+
+        var names = RequiredModsPackService.PackPluginDllFileNames(entry);
+
+        Assert.Equal(["DynamicMaps.dll"], names);
+    }
+
+    [Fact]
     public void FilterClientInstallPaths_keeps_bepinex_and_managed()
     {
         var mixed = ModPathClassifier.Classify(
